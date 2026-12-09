@@ -1610,12 +1610,14 @@ def enqueue_orphan_hedge_deletes(db: Session, *, limit: int = 40) -> int:
             .filter(
                 TahesabOutbox.method == "DoDeleteSanad",
                 TahesabOutbox.ref_id.in_((hid, f"{hid}:alt")),
-                TahesabOutbox.status.in_(("pending", "claimed", "done")),
+                TahesabOutbox.status.in_(("pending", "claimed", "done", "error")),
             )
             .first()
         )
         if existing:
-            continue
+            # A not-found delete is finished. Re-queueing it only adds ارسال ناموفق.
+            if existing.status != "error" or sanad_missing_error(existing.last_error):
+                continue
         codes = _factor_codes_from_hedge_outbox(db, hid)
         if not codes:
             codes = [_factor_code_for_hedge(hid)]
@@ -2286,6 +2288,15 @@ def _error_text(data: dict[str, Any] | None) -> str:
     return str(data.get("ERROR") or data.get("Error") or data.get("error") or "")
 
 
+def sanad_missing_error(error: str | None) -> bool:
+    """True when DoDeleteSanad failed because that Factor_Code is not in this book."""
+    text = str(error or "")
+    return any(
+        marker in text
+        for marker in ("پیدا نشد", "یافت نشد", "وجود ندارد", "not found", "Not Found")
+    )
+
+
 def _moshtari_codes_from_payload(data: Any) -> list[int]:
     """Collect Code values from a DoListMoshtari payload (any group)."""
     if not data:
@@ -2461,8 +2472,8 @@ def process_outbox_job(db: Session, job) -> str:
             return "done"
 
         # DoDeleteSanad: missing / already-gone factor is a successful void.
-        if job.method == "DoDeleteSanad" and any(
-            x in err for x in ("پیدا نشد", "یافت نشد", "وجود ندارد", "not found", "Not Found", "نامعتبر")
+        if job.method == "DoDeleteSanad" and (
+            sanad_missing_error(err) or "نامعتبر" in err
         ):
             result = {"DELETED": params[0] if params else "missing", "note": err}
             job.status = "done"
@@ -2866,6 +2877,49 @@ def bridge_agent_config() -> dict[str, Any]:
     }
 
 
+def replay_synced_book_to_bridge(db: Session) -> dict[str, int]:
+    """Re-queue app customers and already-posted sanads onto the current book.
+
+    Stored moshtari/factor ids belong to the previous Tahesab PC. Catch-up
+    skips anyone who already has an id, so a new TEST book only receives
+    customers created after the move. Clearing those ids lets the bridge
+    create the same customers; sanads wait for the new moshtari ack.
+    Orders that never went through the API (no factor code) stay put.
+    """
+    from app.models_db import Order, OrderStatusEnum, User
+
+    if not is_configured():
+        return {"users_queued": 0, "orders_flagged": 0}
+
+    users = db.query(User).order_by(User.created_at.asc()).all()
+    for user in users:
+        if user.tahesab_moshtari_id is not None:
+            user.tahesab_moshtari_id = None
+            db.add(user)
+
+    orders = (
+        db.query(Order)
+        .filter(
+            Order.status == OrderStatusEnum.accepted,
+            Order.tahesab_factor_code.isnot(None),
+        )
+        .all()
+    )
+    for order in orders:
+        order.tahesab_factor_code = None
+        order.tahesab_sync_needed = True
+        db.add(order)
+
+    db.flush()
+    queued = sync_unsynced_users_to_tahesab(db, limit=5000)
+    logger.info(
+        "[tahesab] replay book users_queued=%s orders_flagged=%s",
+        queued,
+        len(orders),
+    )
+    return {"users_queued": queued, "orders_flagged": len(orders)}
+
+
 def _cli(argv: list[str] | None = None) -> int:
     """One-shot ops: python -m app.services.tahesab reset-and-sync"""
     import sys
@@ -2885,6 +2939,11 @@ def _cli(argv: list[str] | None = None) -> int:
             n = sync_unsynced_users_to_tahesab(db, limit=5000)
             db.commit()
             print({"users_queued": n})
+            return 0
+        if cmd == "replay-book":
+            stats = replay_synced_book_to_bridge(db)
+            db.commit()
+            print(stats)
             return 0
         if cmd == "reset-and-sync":
             stats = reset_remainings_and_sync_users(db)
@@ -2913,7 +2972,7 @@ def _cli(argv: list[str] | None = None) -> int:
             return 0
         print(
             "usage: python -m app.services.tahesab "
-            "{reset-remainings|sync-users|reset-and-sync|release-mande-hold|set-books-reset}",
+            "{reset-remainings|sync-users|replay-book|reset-and-sync|release-mande-hold|set-books-reset}",
             file=sys.stderr,
         )
         return 2

@@ -69,6 +69,27 @@ def test_db_guard_allows_test_blocks_main():
     assert ok is False
 
 
+def test_sanad_missing_error_is_not_generic_api_failure():
+    assert tahesab.sanad_missing_error("سند یافت نشد.") is True
+    assert tahesab.sanad_missing_error("فاکتور پیدا نشد") is True
+    # Tahesab's API window label for any failed call — must keep retrying real errors.
+    assert tahesab.sanad_missing_error("ارسال ناموفق") is False
+    assert tahesab.sanad_missing_error("timeout") is False
+
+
+def test_db_guard_empty_dbname_is_not_allow_list_noise():
+    """New-PC symptom: CheckHealth returns blank fields — call it out clearly."""
+    tahesab.settings.TAHESAB_DBNAME = "DB"
+    tahesab.settings.TAHESAB_ALLOWED_DBNAMES = "db"
+    tahesab.settings.TAHESAB_BLOCKED_DBNAMES = "TahesabDB"
+    ok, reason = tahesab.assert_target_db_allowed("")
+    assert ok is False
+    assert "empty DBName" in reason
+    ok, reason = tahesab.assert_target_db_allowed(None)
+    assert ok is False
+    assert "empty DBName" in reason
+
+
 def test_factor_code_length_and_prefix():
     code = tahesab._factor_code_for_order("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
     assert code.startswith("GA")
@@ -845,6 +866,30 @@ def test_resolve_duplicate_prefers_phone_then_code():
     assert code == 88
     assert lookup.call_args.kwargs["tel"] == "0912"
     assert lookup.call_args.kwargs["preferred_code"] == 1025
+
+
+@patch("app.services.tahesab.sync_unsynced_users_to_tahesab", return_value=2)
+def test_replay_book_clears_old_ids_and_flags_posted_orders(mock_sync):
+    user = SimpleNamespace(tahesab_moshtari_id=1001)
+    order = SimpleNamespace(tahesab_factor_code="GAold", tahesab_sync_needed=False)
+    db = MagicMock()
+
+    def query_side(model):
+        name = getattr(model, "__name__", "")
+        q = MagicMock()
+        if name == "User":
+            q.order_by.return_value.all.return_value = [user]
+        else:
+            q.filter.return_value.all.return_value = [order]
+        return q
+
+    db.query.side_effect = query_side
+    stats = tahesab.replay_synced_book_to_bridge(db)
+    assert user.tahesab_moshtari_id is None
+    assert order.tahesab_factor_code is None
+    assert order.tahesab_sync_needed is True
+    assert stats == {"users_queued": 2, "orders_flagged": 1}
+    mock_sync.assert_called_once()
 
 
 @patch("app.services.tahesab.sync_user_to_tahesab")
