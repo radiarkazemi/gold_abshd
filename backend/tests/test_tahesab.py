@@ -69,6 +69,19 @@ def test_db_guard_allows_test_blocks_main():
     assert ok is False
 
 
+def test_db_guard_empty_dbname_is_not_allow_list_noise():
+    """New-PC symptom: CheckHealth returns blank fields — call it out clearly."""
+    tahesab.settings.TAHESAB_DBNAME = "DB"
+    tahesab.settings.TAHESAB_ALLOWED_DBNAMES = "db"
+    tahesab.settings.TAHESAB_BLOCKED_DBNAMES = "TahesabDB"
+    ok, reason = tahesab.assert_target_db_allowed("")
+    assert ok is False
+    assert "empty DBName" in reason
+    ok, reason = tahesab.assert_target_db_allowed(None)
+    assert ok is False
+    assert "empty DBName" in reason
+
+
 def test_factor_code_length_and_prefix():
     code = tahesab._factor_code_for_order("a1b2c3d4-e5f6-7890-abcd-ef1234567890")
     assert code.startswith("GA")

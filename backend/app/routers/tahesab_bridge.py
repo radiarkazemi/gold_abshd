@@ -249,6 +249,10 @@ $TargetLabel = [string]$cfg.target_label
 if (-not $TargetLabel) {{ $TargetLabel = "TEST" }}
 # Keep banner ASCII-safe in older Windows consoles
 if ($TargetLabel -match "[^\\x00-\\x7F]") {{ $TargetLabel = "TEST" }}
+# New PC overrides: local token/URL/dbname without waiting for a VPS .env edit.
+if ($env:GOLDAPP_TAHESAB_BASE_URL) {{ $TahesabUrl = $env:GOLDAPP_TAHESAB_BASE_URL.Trim().TrimEnd('/') }}
+if ($env:GOLDAPP_TAHESAB_TOKEN) {{ $TahesabToken = $env:GOLDAPP_TAHESAB_TOKEN.Trim() }}
+if ($env:GOLDAPP_TAHESAB_DBNAME) {{ $DbName = $env:GOLDAPP_TAHESAB_DBNAME.Trim() }}
 $Allowed = @()
 if ($cfg.allowed_dbnames) {{ $Allowed = @($cfg.allowed_dbnames | ForEach-Object {{ "$_".ToLower() }}) }}
 $Blocked = @()
@@ -353,8 +357,34 @@ function Send-TahesabJson([string]$Json) {{
   }} finally {{
     if ($resp) {{ $resp.Close() }}
   }}
-  if ([string]::IsNullOrWhiteSpace($respText)) {{ return @{{ OK = $true }} }}
+  if ([string]::IsNullOrWhiteSpace($respText)) {{
+    # Empty body is OK for some write methods, but CheckHealth must return Api/DBName.
+    if ($Json -match '"CheckHealth"') {{
+      $code = if ($resp) {{ [int]$resp.StatusCode }} else {{ 0 }}
+      throw "CheckHealth returned empty HTTP body (status=$code) from $TahesabUrl"
+    }}
+    return @{{ OK = $true }}
+  }}
   return ($respText | ConvertFrom-Json)
+}}
+
+function Normalize-TahesabHealth($obj) {{
+  if ($null -eq $obj) {{ return $null }}
+  $h = $obj
+  if ($h -is [System.Array]) {{
+    if ($h.Length -lt 1) {{ return $null }}
+    $h = $h[0]
+  }}
+  if ($null -ne $h -and ($h.PSObject.Properties.Name -contains 'CheckHealth')) {{
+    $inner = $h.CheckHealth
+    if ($inner -is [System.Array]) {{
+      if ($inner.Length -lt 1) {{ return $null }}
+      $h = $inner[0]
+    }} else {{
+      $h = $inner
+    }}
+  }}
+  return $h
 }}
 
 function ConvertTo-TahesabText([string]$Text) {{
@@ -468,15 +498,71 @@ function Resolve-DuplicateMoshtari($Params, [string]$ErrText) {{
 # Safety: confirm the live API opened the TEST database, not main books.
 try {{
   $health = $null
-  try {{
-    $health = Invoke-RestMethod -Uri ($TahesabUrl.TrimEnd('/') + "/CheckHealth") -Method GET -Headers $ThHeaders -TimeoutSec 20 -UseBasicParsing
-  }} catch {{
-    $health = Send-Tahesab "CheckHealth" @()
+  $candidateUrls = New-Object System.Collections.Generic.List[string]
+  [void]$candidateUrls.Add($TahesabUrl)
+  if ($TahesabUrl -match ':8081') {{
+    $alt = ($TahesabUrl -replace '^https://','http://') -replace ':8081',':9550'
+    if ($alt -ne $TahesabUrl) {{ [void]$candidateUrls.Add($alt) }}
+  }} elseif ($TahesabUrl -match ':9550') {{
+    $alt = ($TahesabUrl -replace '^http://','https://') -replace ':9550',':8081'
+    if ($alt -ne $TahesabUrl) {{ [void]$candidateUrls.Add($alt) }}
   }}
+
+  foreach ($tryUrl in $candidateUrls) {{
+    Write-Host "CheckHealth try: $tryUrl"
+    $TahesabUrl = $tryUrl
+    $ThHeaders["DBName"] = $DbName
+    $probe = $null
+    try {{
+      $probe = Invoke-RestMethod -Uri ($tryUrl.TrimEnd('/') + "/CheckHealth") -Method GET -Headers $ThHeaders -TimeoutSec 20 -UseBasicParsing
+    }} catch {{
+      try {{
+        $probe = Send-Tahesab "CheckHealth" @()
+      }} catch {{
+        Write-Host "  failed: $_"
+        $probe = $null
+      }}
+    }}
+    $probe = Normalize-TahesabHealth $probe
+    $apiTry = ""
+    $dbTry = ""
+    if ($null -ne $probe) {{
+      $apiTry = [string]$probe.Api_Status
+      $dbTry = [string]$probe.DBName
+      if (-not $dbTry) {{ $dbTry = [string]$probe.dbname }}
+    }}
+    if ($dbTry -or ($apiTry -and $apiTry.Trim().Length -gt 0)) {{
+      $health = $probe
+      break
+    }}
+    try {{
+      $dump = if ($null -eq $probe) {{ "<null>" }} else {{ ($probe | ConvertTo-Json -Compress -Depth 6) }}
+    }} catch {{ $dump = "<unprintable>" }}
+    Write-Host "  empty Api/DBName payload: $dump"
+  }}
+
+  if ($null -eq $health) {{
+    Write-Host "STOP: CheckHealth returned empty Api/DBName." -ForegroundColor Red
+    Write-Host "This is NOT an allow-list misconfig on VPS (allow-list is fine: [$($Allowed -join ', ')])." -ForegroundColor Yellow
+    Write-Host "On this PC do all of:" -ForegroundColor Red
+    Write-Host "  1) Open TEST Tahesab only (never enable API on MAIN)" -ForegroundColor Red
+    Write-Host "  2) پرونده → وب سرویس API → enable HTTPS 8081 and/or HTTP 9550" -ForegroundColor Red
+    Write-Host "  3) Open the company/books so DB is loaded (CheckHealth must show DBName=db)" -ForegroundColor Red
+    Write-Host "  4) Browser: https://127.0.0.1:8081 or http://127.0.0.1:9550 → webservice active" -ForegroundColor Red
+    Write-Host "  5) Bearer token in Tahesab API settings must match VPS GOLDAPP_TAHESAB_TOKEN" -ForegroundColor Red
+    Write-Host "     (or set env GOLDAPP_TAHESAB_TOKEN / GOLDAPP_TAHESAB_BASE_URL on this PC)" -ForegroundColor Red
+    exit 2
+  }}
+
   $liveDb = [string]$health.DBName
   if (-not $liveDb) {{ $liveDb = [string]$health.dbname }}
   $liveDbNorm = $liveDb.ToLower()
   Write-Host ("CheckHealth: Api=" + [string]$health.Api_Status + " DBType=" + [string]$health.DBType + " DBName=" + $liveDb)
+  if (-not $liveDbNorm) {{
+    Write-Host "STOP: CheckHealth returned empty DBName (API up but no company/DB open?)." -ForegroundColor Red
+    Write-Host "Open the TEST company in Tahesab, then re-run the agent." -ForegroundColor Red
+    exit 2
+  }}
   if ($Blocked -contains $liveDbNorm) {{
     Write-Host "STOP: DBName=$liveDb is BLOCKED (main/production). Nothing will be written." -ForegroundColor Red
     exit 2
