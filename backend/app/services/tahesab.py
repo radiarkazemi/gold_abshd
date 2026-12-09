@@ -2877,6 +2877,49 @@ def bridge_agent_config() -> dict[str, Any]:
     }
 
 
+def replay_synced_book_to_bridge(db: Session) -> dict[str, int]:
+    """Re-queue app customers and already-posted sanads onto the current book.
+
+    Stored moshtari/factor ids belong to the previous Tahesab PC. Catch-up
+    skips anyone who already has an id, so a new TEST book only receives
+    customers created after the move. Clearing those ids lets the bridge
+    create the same customers; sanads wait for the new moshtari ack.
+    Orders that never went through the API (no factor code) stay put.
+    """
+    from app.models_db import Order, OrderStatusEnum, User
+
+    if not is_configured():
+        return {"users_queued": 0, "orders_flagged": 0}
+
+    users = db.query(User).order_by(User.created_at.asc()).all()
+    for user in users:
+        if user.tahesab_moshtari_id is not None:
+            user.tahesab_moshtari_id = None
+            db.add(user)
+
+    orders = (
+        db.query(Order)
+        .filter(
+            Order.status == OrderStatusEnum.accepted,
+            Order.tahesab_factor_code.isnot(None),
+        )
+        .all()
+    )
+    for order in orders:
+        order.tahesab_factor_code = None
+        order.tahesab_sync_needed = True
+        db.add(order)
+
+    db.flush()
+    queued = sync_unsynced_users_to_tahesab(db, limit=5000)
+    logger.info(
+        "[tahesab] replay book users_queued=%s orders_flagged=%s",
+        queued,
+        len(orders),
+    )
+    return {"users_queued": queued, "orders_flagged": len(orders)}
+
+
 def _cli(argv: list[str] | None = None) -> int:
     """One-shot ops: python -m app.services.tahesab reset-and-sync"""
     import sys
@@ -2896,6 +2939,11 @@ def _cli(argv: list[str] | None = None) -> int:
             n = sync_unsynced_users_to_tahesab(db, limit=5000)
             db.commit()
             print({"users_queued": n})
+            return 0
+        if cmd == "replay-book":
+            stats = replay_synced_book_to_bridge(db)
+            db.commit()
+            print(stats)
             return 0
         if cmd == "reset-and-sync":
             stats = reset_remainings_and_sync_users(db)
@@ -2924,7 +2972,7 @@ def _cli(argv: list[str] | None = None) -> int:
             return 0
         print(
             "usage: python -m app.services.tahesab "
-            "{reset-remainings|sync-users|reset-and-sync|release-mande-hold|set-books-reset}",
+            "{reset-remainings|sync-users|replay-book|reset-and-sync|release-mande-hold|set-books-reset}",
             file=sys.stderr,
         )
         return 2

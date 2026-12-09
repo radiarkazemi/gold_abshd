@@ -868,6 +868,30 @@ def test_resolve_duplicate_prefers_phone_then_code():
     assert lookup.call_args.kwargs["preferred_code"] == 1025
 
 
+@patch("app.services.tahesab.sync_unsynced_users_to_tahesab", return_value=2)
+def test_replay_book_clears_old_ids_and_flags_posted_orders(mock_sync):
+    user = SimpleNamespace(tahesab_moshtari_id=1001)
+    order = SimpleNamespace(tahesab_factor_code="GAold", tahesab_sync_needed=False)
+    db = MagicMock()
+
+    def query_side(model):
+        name = getattr(model, "__name__", "")
+        q = MagicMock()
+        if name == "User":
+            q.order_by.return_value.all.return_value = [user]
+        else:
+            q.filter.return_value.all.return_value = [order]
+        return q
+
+    db.query.side_effect = query_side
+    stats = tahesab.replay_synced_book_to_bridge(db)
+    assert user.tahesab_moshtari_id is None
+    assert order.tahesab_factor_code is None
+    assert order.tahesab_sync_needed is True
+    assert stats == {"users_queued": 2, "orders_flagged": 1}
+    mock_sync.assert_called_once()
+
+
 @patch("app.services.tahesab.sync_user_to_tahesab")
 def test_catchup_syncs_unsynced_users(mock_sync):
     user = SimpleNamespace(id="u1", user_code="1001")
