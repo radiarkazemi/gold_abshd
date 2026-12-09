@@ -1610,12 +1610,14 @@ def enqueue_orphan_hedge_deletes(db: Session, *, limit: int = 40) -> int:
             .filter(
                 TahesabOutbox.method == "DoDeleteSanad",
                 TahesabOutbox.ref_id.in_((hid, f"{hid}:alt")),
-                TahesabOutbox.status.in_(("pending", "claimed", "done")),
+                TahesabOutbox.status.in_(("pending", "claimed", "done", "error")),
             )
             .first()
         )
         if existing:
-            continue
+            # A not-found delete is finished. Re-queueing it only adds ارسال ناموفق.
+            if existing.status != "error" or sanad_missing_error(existing.last_error):
+                continue
         codes = _factor_codes_from_hedge_outbox(db, hid)
         if not codes:
             codes = [_factor_code_for_hedge(hid)]
@@ -2286,6 +2288,15 @@ def _error_text(data: dict[str, Any] | None) -> str:
     return str(data.get("ERROR") or data.get("Error") or data.get("error") or "")
 
 
+def sanad_missing_error(error: str | None) -> bool:
+    """True when DoDeleteSanad failed because that Factor_Code is not in this book."""
+    text = str(error or "")
+    return any(
+        marker in text
+        for marker in ("پیدا نشد", "یافت نشد", "وجود ندارد", "not found", "Not Found")
+    )
+
+
 def _moshtari_codes_from_payload(data: Any) -> list[int]:
     """Collect Code values from a DoListMoshtari payload (any group)."""
     if not data:
@@ -2461,8 +2472,8 @@ def process_outbox_job(db: Session, job) -> str:
             return "done"
 
         # DoDeleteSanad: missing / already-gone factor is a successful void.
-        if job.method == "DoDeleteSanad" and any(
-            x in err for x in ("پیدا نشد", "یافت نشد", "وجود ندارد", "not found", "Not Found", "نامعتبر")
+        if job.method == "DoDeleteSanad" and (
+            sanad_missing_error(err) or "نامعتبر" in err
         ):
             result = {"DELETED": params[0] if params else "missing", "note": err}
             job.status = "done"

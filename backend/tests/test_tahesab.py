@@ -69,6 +69,14 @@ def test_db_guard_allows_test_blocks_main():
     assert ok is False
 
 
+def test_sanad_missing_error_is_not_generic_api_failure():
+    assert tahesab.sanad_missing_error("سند یافت نشد.") is True
+    assert tahesab.sanad_missing_error("فاکتور پیدا نشد") is True
+    # Tahesab's API window label for any failed call — must keep retrying real errors.
+    assert tahesab.sanad_missing_error("ارسال ناموفق") is False
+    assert tahesab.sanad_missing_error("timeout") is False
+
+
 def test_db_guard_empty_dbname_is_not_allow_list_noise():
     """New-PC symptom: CheckHealth returns blank fields — call it out clearly."""
     tahesab.settings.TAHESAB_DBNAME = "DB"

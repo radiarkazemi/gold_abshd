@@ -177,12 +177,26 @@ def bridge_ack(payload: AckIn, db: Session = Depends(get_db), _auth=Depends(_req
         job.last_error = None
         tahesab.apply_bridge_result(db, job, result)
     else:
-        job.last_error = (payload.error or "unknown")[:2000]
-        # Permanent business errors (duplicate phone, etc.) or too many tries.
-        if payload.permanent or job.attempts >= 8:
-            job.status = "error"
+        err = (payload.error or "unknown")[:2000]
+        # New TEST book has no old vouchers. Tahesab logs each retry as ارسال ناموفق.
+        if (job.method or "") == "DoDeleteSanad" and tahesab.sanad_missing_error(err):
+            try:
+                params = json.loads(job.params_json or "[]")
+            except json.JSONDecodeError:
+                params = []
+            factor = params[0] if params else "missing"
+            result = {"DELETED": factor, "note": err}
+            job.status = "done"
+            job.result_json = json.dumps(result, ensure_ascii=False)
+            job.last_error = None
+            tahesab.apply_bridge_result(db, job, result)
         else:
-            job.status = "pending"
+            job.last_error = err
+            # Permanent business errors (duplicate phone, etc.) or too many tries.
+            if payload.permanent or job.attempts >= 8:
+                job.status = "error"
+            else:
+                job.status = "pending"
     db.add(job)
     db.commit()
     return {"status": job.status}
@@ -649,6 +663,14 @@ while ($true) {{
       if (-not $factor) {{ $factor = "duplicate" }}
       Ack-Bridge $jobId $true (@{{ OK = $factor; linked = $true; note = $errText }}) "" $false
       Write-Host "  OK (factor already exists): $factor"
+      continue
+    }}
+
+    if ($errText -and $methodName -eq "DoDeleteSanad" -and ($errText -match "پیدا نشد|یافت نشد|وجود ندارد|not found")) {{
+      $factor = "missing"
+      if ($job.params -and @($job.params).Count -ge 1) {{ $factor = [string]$job.params[0] }}
+      Ack-Bridge $jobId $true (@{{ DELETED = $factor; note = $errText }}) "" $false
+      Write-Host "  OK (sanad already absent, not retried): $factor"
       continue
     }}
 
