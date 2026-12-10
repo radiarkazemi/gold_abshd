@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { formatTehranDateTime } from "../utils/tehranTime";
 import {
   fetchAdminUsers,
@@ -274,6 +275,9 @@ function EditUserExpiry({ detail, onSaved, onCancel }) {
 }
 
 function UserDetail({ userId, onClose, onChanged }) {
+  const sheetRef = useRef(null);
+  const dragRef = useRef(null);
+  const draggedRef = useRef(false);
   const [detail, setDetail] = useState(null);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
@@ -296,6 +300,52 @@ function UserDetail({ userId, onClose, onChanged }) {
     reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
+
+  useEffect(() => {
+    const content = document.querySelector(".admin-shell__content");
+    const prevContent = content?.style.overflow ?? "";
+    const prevBody = document.body.style.overflow;
+    if (content) content.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      if (content) content.style.overflow = prevContent;
+      document.body.style.overflow = prevBody;
+    };
+  }, []);
+
+  function clearDrag() {
+    dragRef.current = null;
+    if (sheetRef.current) sheetRef.current.style.transform = "";
+  }
+
+  function onHandlePointerDown(e) {
+    dragRef.current = { y: e.clientY, pointerId: e.pointerId };
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+  }
+
+  function onHandlePointerMove(e) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId || !sheetRef.current) return;
+    const dy = Math.max(0, e.clientY - drag.y);
+    sheetRef.current.style.transform = dy ? `translateY(${dy}px)` : "";
+  }
+
+  function onHandlePointerUp(e) {
+    const drag = dragRef.current;
+    if (!drag || drag.pointerId !== e.pointerId) return;
+    const dy = Math.max(0, e.clientY - drag.y);
+    draggedRef.current = dy > 8;
+    clearDrag();
+    if (dy > 72) onClose();
+  }
+
+  function onHandleClick() {
+    if (draggedRef.current) {
+      draggedRef.current = false;
+      return;
+    }
+    onClose();
+  }
 
   async function handleAdjust(e) {
     e.preventDefault();
@@ -379,11 +429,24 @@ function UserDetail({ userId, onClose, onChanged }) {
     }
   }
 
-  return (
-    <div className="modal-backdrop" onClick={onClose}>
-      <div className="user-detail" onClick={(e) => e.stopPropagation()}>
-        <div className="user-detail__scroll">
-        <div className="modal-sheet__handle" />
+  return createPortal(
+    <>
+      <div className="user-detail-dim" onClick={onClose} />
+      <div className="user-detail-slot" ref={sheetRef}>
+      <div className="user-detail" role="dialog" aria-modal="true">
+        <div className="user-detail__top">
+          <button
+            type="button"
+            className="user-detail__handle"
+            aria-label="بستن"
+            onPointerDown={onHandlePointerDown}
+            onPointerMove={onHandlePointerMove}
+            onPointerUp={onHandlePointerUp}
+            onPointerCancel={clearDrag}
+            onClick={onHandleClick}
+          />
+          <button type="button" className="user-detail__close" onClick={onClose}>بستن</button>
+        </div>
         {loading || !detail ? (
           <p className="myorders__empty">در حال بارگذاری…</p>
         ) : editing ? (
@@ -599,7 +662,7 @@ function UserDetail({ userId, onClose, onChanged }) {
             )}
           </>
         )}
-        </div>
+      </div>
       </div>
       {signaturesOpen && detail && (
         <TermsSignaturesReportModal
@@ -608,7 +671,8 @@ function UserDetail({ userId, onClose, onChanged }) {
           onClose={() => setSignaturesOpen(false)}
         />
       )}
-    </div>
+    </>,
+    document.body,
   );
 }
 
