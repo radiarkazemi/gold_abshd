@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
+import { APP_BUILD_V } from "../brandAssets";
 import "./UpdatePrompt.css";
 
 const EVENT_NAME = "app-update-available";
 export const APPLIED_UPDATE_KEY = "app_update_applied_build";
 
 /** Call from non-React code when a newer deploy is detected. */
-export function signalAppUpdateAvailable() {
+export function signalAppUpdateAvailable(build) {
   try {
-    window.dispatchEvent(new Event(EVENT_NAME));
+    window.dispatchEvent(new CustomEvent(EVENT_NAME, { detail: { build: build || null } }));
   } catch {
     /* ignore */
   }
@@ -54,11 +56,42 @@ export default function UpdatePrompt() {
   useEffect(() => {
     function show(ev) {
       const build = ev?.detail?.build || null;
+      if (build && build === APP_BUILD_V) return;
       if (build) setRemoteBuild(build);
       setVisible(true);
     }
     window.addEventListener(EVENT_NAME, show);
-    return () => window.removeEventListener(EVENT_NAME, show);
+    let timer = 0;
+    async function check() {
+      if (!APP_BUILD_V || APP_BUILD_V === "dev") return;
+      try {
+        const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" });
+        if (!res.ok) return;
+        const data = await res.json();
+        const remote = data?.build;
+        if (remote && remote !== APP_BUILD_V) {
+          setRemoteBuild(remote);
+          setVisible(true);
+        }
+      } catch {
+        /* offline */
+      }
+    }
+    check();
+    timer = window.setInterval(check, 20000);
+    const onVisible = () => {
+      if (document.visibilityState === "visible") check();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", check);
+    window.addEventListener("pageshow", check);
+    return () => {
+      window.removeEventListener(EVENT_NAME, show);
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", check);
+      window.removeEventListener("pageshow", check);
+    };
   }, []);
 
   const applyUpdate = useCallback(async () => {
@@ -100,15 +133,16 @@ export default function UpdatePrompt() {
 
   if (!visible) return null;
 
-  return (
+  return createPortal(
     <div className="update-prompt" role="status" aria-live="polite">
       <div className="update-prompt__inner">
         <span className="update-prompt__dot" aria-hidden="true" />
-        <p className="update-prompt__text">نسخه جدید آماده است</p>
+        <p className="update-prompt__text">نسخه جدید آماده است. برای دیدن تغییرات بروزرسانی را بزنید.</p>
         <button type="button" className="update-prompt__btn" disabled={busy} onClick={applyUpdate}>
           {busy ? "در حال بروزرسانی…" : "بروزرسانی"}
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

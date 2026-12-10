@@ -209,6 +209,20 @@ function purgeLegacyIcons(dir) {
   }
 }
 
+function stampServiceWorkerFile(file, buildVersion) {
+  if (!existsSync(file)) return;
+  const text = readFileSync(file, "utf8");
+  const next = text.replace(
+    /const APP_BUILD = "[^"]*";/,
+    `const APP_BUILD = ${JSON.stringify(buildVersion)};`,
+  );
+  if (next === text) {
+    console.warn(`[brand-stamp] APP_BUILD marker missing in ${file}`);
+    return;
+  }
+  writeFileSync(file, next);
+}
+
 function publishAdminServiceWorker(publicDir, outDir) {
   const src = resolve(publicDir, "sw-notify.js");
   if (!existsSync(src)) return;
@@ -289,6 +303,8 @@ export function brandStampPlugin() {
         purgeLegacyIcons(outDir);
         writeAdminHtml(outDir, brandVersion);
         publishAdminServiceWorker(publicDir, outDir);
+        stampServiceWorkerFile(resolve(outDir, "sw-notify.js"), buildVersion);
+        stampServiceWorkerFile(resolve(outDir, "admin-hs-panel", "sw.js"), buildVersion);
       }
     },
   };
