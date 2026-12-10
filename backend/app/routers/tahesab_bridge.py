@@ -228,7 +228,7 @@ def bridge_agent_script():
     base = "https://ghasrtala.ir"
     # NOTE: this is a Python f-string — double every PowerShell `{` / `}` that
     # must survive into the downloaded .ps1 (including -f placeholders).
-    script = f'''# Tahesab pull-bridge — run on the Windows PC where TEST Tahesab API is open
+    script = f'''# Tahesab pull-bridge — final shop books. Starts when Tahesab is open.
 $ErrorActionPreference = "Continue"
 $ProgressPreference = "SilentlyContinue"
 try {{
@@ -260,9 +260,9 @@ $TahesabToken = [string]$cfg.tahesab_token
 $DbName = [string]$cfg.tahesab_dbname
 $VerifySsl = [bool]$cfg.tahesab_verify_ssl
 $TargetLabel = [string]$cfg.target_label
-if (-not $TargetLabel) {{ $TargetLabel = "TEST" }}
+if (-not $TargetLabel -or $TargetLabel -eq "TEST") {{ $TargetLabel = "FINAL" }}
 # Keep banner ASCII-safe in older Windows consoles
-if ($TargetLabel -match "[^\\x00-\\x7F]") {{ $TargetLabel = "TEST" }}
+if ($TargetLabel -match "[^\\x00-\\x7F]") {{ $TargetLabel = "FINAL" }}
 # New PC overrides: local token/URL/dbname without waiting for a VPS .env edit.
 if ($env:GOLDAPP_TAHESAB_BASE_URL) {{ $TahesabUrl = $env:GOLDAPP_TAHESAB_BASE_URL.Trim().TrimEnd('/') }}
 if ($env:GOLDAPP_TAHESAB_TOKEN) {{ $TahesabToken = $env:GOLDAPP_TAHESAB_TOKEN.Trim() }}
@@ -303,12 +303,68 @@ $ThHeaders = @{{
 
 Write-Host ""
 Write-Host "############################################" -ForegroundColor Yellow
-Write-Host "  TARGET: $TargetLabel  (TEST books only)" -ForegroundColor Yellow
+Write-Host "  TARGET: $TargetLabel  (final shop books)" -ForegroundColor Yellow
 Write-Host "  DBName header: $DbName" -ForegroundColor Yellow
-Write-Host "  Do NOT enable API on MAIN Tahesab" -ForegroundColor Yellow
+Write-Host "  Opens by itself when Tahesab is open" -ForegroundColor Yellow
 Write-Host "  Body: ASCII JSON with \\uXXXX Persian escapes" -ForegroundColor Yellow
 Write-Host "############################################" -ForegroundColor Yellow
 Write-Host ""
+
+function Test-TahesabReady {{
+  $proc = $false
+  try {{
+    $hits = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {{
+      $n = [string]$_.Name
+      $c = [string]$_.CommandLine
+      ($n -match '(?i)tahesab|tahsab') -or ($c -match '(?i)tahesab|tahsab')
+    }})
+    if ($hits.Count -gt 0) {{ $proc = $true }}
+  }} catch {{}}
+  $port = $false
+  foreach ($p in 8081, 9550) {{
+    $tcp = New-Object System.Net.Sockets.TcpClient
+    try {{
+      $iar = $tcp.BeginConnect('127.0.0.1', $p, $null, $null)
+      if ($iar.AsyncWaitHandle.WaitOne(500, $false) -and $tcp.Connected) {{ $port = $true }}
+    }} catch {{}} finally {{
+      try {{ $tcp.Close() }} catch {{}}
+    }}
+    if ($port) {{ break }}
+  }}
+  return ($proc -or $port)
+}}
+
+function Install-BridgeAutostart {{
+  try {{
+    $dir = Join-Path $env:LOCALAPPDATA 'GhasrTala'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $batPath = Join-Path $dir 'Tahesab-Sync-GhasrTala.bat'
+    $wc = New-Object System.Net.WebClient
+    $wc.DownloadFile("$BridgeBase/api/tahesab-bridge/agent.bat", $batPath)
+    $wc.Dispose()
+    $tr = '"' + $batPath + '"'
+    & schtasks.exe /Create /TN "GhasrTala-Tahesab-Sync" /TR $tr /SC ONLOGON /RL LIMITED /F | Out-Null
+    if ($LASTEXITCODE -eq 0) {{
+      Write-Host "Autostart ready: at Windows sign-in this window waits, then syncs when Tahesab opens."
+    }}
+  }} catch {{
+    Write-Host "Autostart was not registered. This window still syncs while it is open."
+  }}
+}}
+
+$script:BridgeMutex = New-Object System.Threading.Mutex($false, 'GhasrTalaTahesabBridge')
+if (-not $script:BridgeMutex.WaitOne(0)) {{
+  Write-Host "Bridge is already running in another window."
+  Start-Sleep -Seconds 30
+  exit 0
+}}
+Install-BridgeAutostart
+
+Write-Host "Waiting for the final Tahesab app (process or API port 8081/9550)..." -ForegroundColor Cyan
+while (-not (Test-TahesabReady)) {{
+  Start-Sleep -Seconds 3
+}}
+Write-Host "Tahesab is open. Connecting the final shop bridge." -ForegroundColor Green
 
 function Get-BridgeJson([string]$Url) {{
   $wc = New-Object System.Net.WebClient
@@ -559,9 +615,9 @@ try {{
     Write-Host "STOP: CheckHealth returned empty Api/DBName." -ForegroundColor Red
     Write-Host "This is NOT an allow-list misconfig on VPS (allow-list is fine: [$($Allowed -join ', ')])." -ForegroundColor Yellow
     Write-Host "On this PC do all of:" -ForegroundColor Red
-    Write-Host "  1) Open TEST Tahesab only (never enable API on MAIN)" -ForegroundColor Red
+    Write-Host "  1) Open the final Tahesab (the real shop books)" -ForegroundColor Red
     Write-Host "  2) پرونده → وب سرویس API → enable HTTPS 8081 and/or HTTP 9550" -ForegroundColor Red
-    Write-Host "  3) Open the company/books so DB is loaded (CheckHealth must show DBName=db)" -ForegroundColor Red
+    Write-Host "  3) Open the company so CheckHealth shows DBName=db" -ForegroundColor Red
     Write-Host "  4) Browser: https://127.0.0.1:8081 or http://127.0.0.1:9550 → webservice active" -ForegroundColor Red
     Write-Host "  5) Bearer token in Tahesab API settings must match VPS GOLDAPP_TAHESAB_TOKEN" -ForegroundColor Red
     Write-Host "     (or set env GOLDAPP_TAHESAB_TOKEN / GOLDAPP_TAHESAB_BASE_URL on this PC)" -ForegroundColor Red
@@ -574,28 +630,39 @@ try {{
   Write-Host ("CheckHealth: Api=" + [string]$health.Api_Status + " DBType=" + [string]$health.DBType + " DBName=" + $liveDb)
   if (-not $liveDbNorm) {{
     Write-Host "STOP: CheckHealth returned empty DBName (API up but no company/DB open?)." -ForegroundColor Red
-    Write-Host "Open the TEST company in Tahesab, then re-run the agent." -ForegroundColor Red
+    Write-Host "Open the final shop company in Tahesab, then leave this window open." -ForegroundColor Red
     exit 2
   }}
   if ($Blocked -contains $liveDbNorm) {{
-    Write-Host "STOP: DBName=$liveDb is BLOCKED (main/production). Nothing will be written." -ForegroundColor Red
+    Write-Host "STOP: DBName=$liveDb is not the final shop book. Nothing will be written." -ForegroundColor Red
     exit 2
   }}
   if ($Allowed.Count -gt 0 -and -not ($Allowed -contains $liveDbNorm)) {{
     Write-Host ("STOP: DBName=$liveDb is not in allow-list [" + ($Allowed -join ", ") + "].") -ForegroundColor Red
-    Write-Host "Open the TEST Tahesab API (not main) and/or fix GOLDAPP_TAHESAB_ALLOWED_DBNAMES." -ForegroundColor Red
+    Write-Host "Open the final Tahesab company (DBName=db) and/or fix GOLDAPP_TAHESAB_ALLOWED_DBNAMES." -ForegroundColor Red
     exit 2
   }}
   Write-Host "DB guard OK — writing only to target '$TargetLabel' (DBName=$liveDb)." -ForegroundColor Green
 }} catch {{
-  Write-Host "ERROR: CheckHealth failed. Is the TEST Tahesab API open on $TahesabUrl ?" -ForegroundColor Red
+  Write-Host "ERROR: CheckHealth failed. Is the final Tahesab API open on $TahesabUrl ?" -ForegroundColor Red
   Write-Host "$_"
   exit 1
 }}
 
-Write-Host "Bridge OK. Tahesab=$TahesabUrl DB=$DbName — polling every ${{Poll}}s. Ctrl+C to stop."
+Write-Host "Bridge OK. Final shop Tahesab=$TahesabUrl DB=$DbName — polling every ${{Poll}}s. Ctrl+C to stop."
 
+$closedFor = 0
 while ($true) {{
+  if (-not (Test-TahesabReady)) {{
+    $closedFor += 1
+    if ($closedFor -ge 4) {{
+      Write-Host "Tahesab closed. Bridge pauses until you open it again." -ForegroundColor Yellow
+      exit 0
+    }}
+    Start-Sleep -Seconds 3
+    continue
+  }}
+  $closedFor = 0
   try {{
     $next = (Get-BridgeJson "$BridgeBase/api/tahesab-bridge/next") | ConvertFrom-Json
     if ($null -eq $next.job) {{
@@ -731,17 +798,18 @@ def bridge_agent_bat():
     """
     content = r"""@echo off
 chcp 65001 >nul
-title GhasrTala - Tahesab Sync (TEST only)
+title GhasrTala - Tahesab Sync (FINAL)
 cd /d "%~dp0"
 
 echo ============================================
-echo   GhasrTala - Tahesab Sync  [TEST DB ONLY]
-echo   Always downloads LATEST script from server
+echo   GhasrTala - Tahesab Sync  [FINAL SHOP]
+echo   Waits until Tahesab is open, then syncs
 echo ============================================
 echo.
 echo IMPORTANT:
-echo   - Run only against TEST Tahesab (not main)
-echo   - Keep TEST API open on port 8081
+echo   - Open the final Tahesab (real shop books)
+echo   - API stays on port 8081 or 9550
+echo   - This window starts the bridge when Tahesab opens
 echo   - Leave this window open; Ctrl+C to stop
 echo.
 echo After update: Tahesab log must show \u0631\u0636\u0627
@@ -788,7 +856,7 @@ if not exist "%BAT%" (
   exit /b 1
 )
 
-echo در حال ثبت اجرا در شروع ویندوز ^(Task Scheduler^)...
+echo در حال ثبت انتظار برای ته حساب در شروع ویندوز...
 schtasks /Delete /TN "%TASK%" /F >nul 2>&1
 schtasks /Create /TN "%TASK%" /TR "\"%BAT%\"" /SC ONLOGON /RL LIMITED /F
 if errorlevel 1 (
@@ -802,7 +870,7 @@ if errorlevel 1 (
 echo.
 echo نصب شد.
 echo فایل روزانه: %BAT%
-echo اجرای خودکار: با ورود کاربر به ویندوز
+echo با ورود به ویندوز این پنجره باز می شود و تا باز شدن ته حساب صبر می کند
 echo.
 echo همین الان همگام‌سازی را باز می‌کنم...
 start "Tahesab Sync" "%BAT%"

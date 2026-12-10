@@ -169,16 +169,16 @@ class Settings:
     # Do NOT use 127.0.0.1 here when the app runs on the VPS.
     TAHESAB_BASE_URL: str = os.getenv("GOLDAPP_TAHESAB_BASE_URL", "").rstrip("/")
     TAHESAB_TOKEN: str = os.getenv("GOLDAPP_TAHESAB_TOKEN", "")
-    # DBName header: Access folder (DB / DB1) or SQL Server db (TahesabDB / TahesabDB1).
-    # Point this at the TEST environment only — never the main shop books.
+    # DBName header for the final shop Access company (usually DB).
     TAHESAB_DBNAME: str = os.getenv("GOLDAPP_TAHESAB_DBNAME", "DB")
     # Human label shown in the Windows agent banner (ASCII-safe for cmd.exe).
-    TAHESAB_TARGET_LABEL: str = os.getenv("GOLDAPP_TAHESAB_TARGET_LABEL", "TEST")
+    TAHESAB_TARGET_LABEL: str = os.getenv("GOLDAPP_TAHESAB_TARGET_LABEL", "FINAL")
     # If set (comma-separated), CheckHealth DBName must match one of these
     # (case-insensitive) or the agent/worker refuses to write.
     # Example for Access test folder: "db,DB1"
     TAHESAB_ALLOWED_DBNAMES: str = os.getenv("GOLDAPP_TAHESAB_ALLOWED_DBNAMES", "db")
-    # Always refuse these CheckHealth DBName values (main / production books).
+    # Refuse a different engine's default name so a second Tahesab cannot
+    # receive shop documents. The final Access book is allow-listed as db.
     TAHESAB_BLOCKED_DBNAMES: str = os.getenv(
         "GOLDAPP_TAHESAB_BLOCKED_DBNAMES",
         "TahesabDB,tahesabdb",
