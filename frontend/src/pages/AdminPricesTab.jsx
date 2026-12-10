@@ -542,7 +542,7 @@ function RoleCommissionEditor({ card, busy, onSave, onRefreshGroups }) {
   const refreshButton = (
     <button
       type="button"
-      className="price-desk__btn price-desk__btn--gold"
+      className="price-desk__btn price-desk__btn--gold price-desk__btn--groups"
       disabled={busy || refreshingGroups}
       onClick={refreshGroups}
     >
