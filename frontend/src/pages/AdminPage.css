@@ -809,6 +809,9 @@
 .add-user-form {
   display: flex;
   flex-direction: column;
+  width: 100%;
+  max-width: 640px;
+  padding-bottom: calc(24px + env(safe-area-inset-bottom));
 }
 
 .add-user-form__note {
@@ -864,6 +867,21 @@
 .add-user-form__lookup:disabled {
   opacity: 0.6;
   cursor: wait;
+}
+
+@media (max-width: 640px) {
+  .add-user-form__balance {
+    grid-template-columns: 1fr;
+  }
+
+  .add-user-form__code-row {
+    flex-wrap: wrap;
+  }
+
+  .add-user-form__lookup {
+    flex: 1 1 auto;
+    min-width: 7.5em;
+  }
 }
 
 .add-user-result {

@@ -986,9 +986,10 @@ def test_same_code_rejects_a_different_person():
     assert "کد دیگری" in tahesab.code_taken_message(identity)
 
 
-def _apply_one_group(code: int, group: str, old_role: str):
+def _apply_one_group(code: int, group: str, old_role: str, existing_names: list[str]):
     user = SimpleNamespace(tahesab_moshtari_id=code, user_code=str(code), role_id=old_role)
-    roles = []
+    roles = [SimpleNamespace(id=f"role-{name}", name=name) for name in existing_names]
+    created = []
 
     class FakeQuery:
         def __init__(self, rows):
@@ -1007,8 +1008,8 @@ def _apply_one_group(code: int, group: str, old_role: str):
             return FakeQuery(roles)
 
         def add(self, obj):
-            if obj.__class__.__name__ == "Role" and obj not in roles:
-                roles.append(obj)
+            if obj.__class__.__name__ == "Role":
+                created.append(obj)
 
         def flush(self):
             return None
@@ -1020,14 +1021,26 @@ def _apply_one_group(code: int, group: str, old_role: str):
         FakeDB(),
         {"DoListMoshtari": [{"Code": code, "Name": "x", "GoroupName": group}]},
     )
-    return updated, user.role_id, [role.name for role in roles]
+    return updated, user.role_id, created
 
 
-def test_customer_list_updates_abshode_and_other_groups():
-    seller_n, seller_role, seller_names = _apply_one_group(1032, "آبشده فروشان", "old-seller")
-    buyer_n, buyer_role, buyer_names = _apply_one_group(2001, "خریدار آبشده", "old-buyer")
-    assert seller_n == 1 and seller_role != "old-seller" and seller_names == ["آبشده فروشان"]
-    assert buyer_n == 1 and buyer_role != "old-buyer" and buyer_names == ["خریدار آبشده"]
+def test_customer_list_matches_existing_categories_only():
+    seller_n, seller_role, seller_created = _apply_one_group(
+        1032, "آبشده فروشان", "old-seller", ["آبشده فروشان", "همکار ویترین دار", "کاربر خانگی"]
+    )
+    home_n, home_role, home_created = _apply_one_group(
+        2001, "کاربر خانگی", "old-home", ["آبشده فروشان", "همکار ویترین دار", "کاربر خانگی"]
+    )
+    default_n, default_role, default_created = _apply_one_group(
+        3001, "اپلیکیشن", "kept-home", ["همکار ویترین دار", "کاربر خانگی"]
+    )
+    unknown_n, unknown_role, unknown_created = _apply_one_group(
+        4001, "صندوق", "kept-vitrin", ["همکار ویترین دار", "کاربر خانگی"]
+    )
+    assert seller_n == 1 and seller_role == "role-آبشده فروشان" and seller_created == []
+    assert home_n == 1 and home_role == "role-کاربر خانگی" and home_created == []
+    assert default_n == 0 and default_role == "kept-home" and default_created == []
+    assert unknown_n == 0 and unknown_role == "kept-vitrin" and unknown_created == []
 
 
 @patch("app.services.tahesab.sync_unsynced_users_to_tahesab", return_value=2)

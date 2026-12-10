@@ -73,3 +73,13 @@
   opacity: 0.7;
   cursor: wait;
 }
+
+html.has-update-prompt .app__main--with-tabbar,
+html.has-update-prompt .myorders--with-tabbar,
+html.has-update-prompt .placeholder-page.app__main--with-tabbar {
+  padding-bottom: calc(180px + env(safe-area-inset-bottom, 0px)) !important;
+}
+
+html.has-update-prompt .admin-shell__content {
+  padding-bottom: calc(180px + env(safe-area-inset-bottom, 0px));
+}
