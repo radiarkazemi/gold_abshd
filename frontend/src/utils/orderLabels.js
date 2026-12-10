@@ -238,7 +238,7 @@ export function normalizeTahesabLedgerDocs(ledgerDocs = []) {
       money: Math.round(Number(row.money) || 0),
       goldBalance: Number(row.gold_balance) || 0,
       cashBalance: Number(row.cash_balance) || 0,
-      kind: /پرداخت|دريافت|دریافت|واريز|واریز|طلب|بدهي|بدهی|برداشت|واريز نقد/.test(row.doc_type || "")
+      kind: /پرداخت|دريافت|دریافت|واريز|واریز|طلب|بدهي|بدهی|برداشت|حواله|وجه نقد/.test(row.doc_type || "")
         ? "payment"
         : "trade",
       status: "accepted",
