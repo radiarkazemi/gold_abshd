@@ -451,6 +451,24 @@
   transform: rotate(-35deg);
 }
 
+.price-desk__pin-moves {
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.price-desk__pin-moves button {
+  width: 22px;
+  height: 16px;
+  padding: 0;
+  border: 1px solid var(--pd-line);
+  border-radius: 4px;
+  background: var(--pd-soft-2);
+  color: var(--pd-ink);
+  font-size: 11px;
+  line-height: 1;
+}
+
 .price-desk__pin-icon {
   width: 17px;
   height: 17px;
@@ -1101,6 +1119,7 @@
 }
 
 .price-desk__radio {
+  position: relative;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -1263,15 +1282,15 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .price-desk__grid.is-compact .price-desk__card {
-    grid-template-columns: 1fr 1fr;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
   }
-  .price-desk__grid.is-compact .price-desk__prices {
-    grid-column: 1;
-    grid-row: 2;
-  }
+  .price-desk__grid.is-compact .price-desk__prices,
   .price-desk__grid.is-compact .price-desk__switchrow {
-    grid-column: 2;
-    grid-row: 2;
+    grid-column: auto;
+    grid-row: auto;
+    width: auto;
   }
 }
 
@@ -1372,6 +1391,23 @@
   }
   .price-desk__grid.is-compact .price-desk__cardbottom {
     padding: 5px 10px;
+  }
+  .price-desk__grid.is-compact .price-desk__card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .price-desk__grid.is-compact .price-desk__prices,
+  .price-desk__grid.is-compact .price-desk__customer,
+  .price-desk__grid.is-compact .price-desk__switchrow,
+  .price-desk__grid.is-compact .price-desk__source,
+  .price-desk__grid.is-compact .price-desk__cardhead {
+    grid-column: auto;
+    grid-row: auto;
+    width: auto;
+  }
+  .price-desk__grid.is-compact .price-desk__switchrow {
+    position: static;
   }
   .price-desk__drawerbody {
     padding: 12px;

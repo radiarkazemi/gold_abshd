@@ -964,7 +964,56 @@ export async function updateRoleCommission(roleId, commissionType, commissionVal
   return res.json();
 }
 
-export async function createUserAdmin({ phoneNumber, fullName, roleId, nationalId, notes, referrer, keyTtlDays, maxDevices }) {
+export async function provisionTahesabCustomer({
+  tahesabCode,
+  fullName,
+  phoneNumber,
+  nationalId,
+  referrer,
+  openingGoldGrams,
+  openingGoldSide,
+  openingCashToman,
+  openingCashSide,
+}) {
+  const res = await fetch(`${API_BASE}/api/admin/users/tahesab`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({
+      tahesab_code: Number(tahesabCode),
+      full_name: fullName,
+      phone_number: phoneNumber || "",
+      national_id: nationalId || "",
+      referrer: referrer || "",
+      opening_gold_grams: Number(openingGoldGrams) || 0,
+      opening_gold_side: openingGoldSide || "creditor",
+      opening_cash_toman: Number(openingCashToman) || 0,
+      opening_cash_side: openingCashSide || "creditor",
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const detail = err.detail;
+    throw new Error(typeof detail === "string" ? detail : "ثبت در ته‌حساب ناموفق بود");
+  }
+  return res.json();
+}
+
+export async function createUserAdmin({
+  phoneNumber,
+  fullName,
+  roleId,
+  nationalId,
+  notes,
+  referrer,
+  keyTtlDays,
+  maxDevices,
+  tahesabCode,
+  createInTahesab,
+  openingGoldGrams,
+  openingGoldSide,
+  openingCashToman,
+  openingCashSide,
+}) {
   const res = await fetch(`${API_BASE}/api/admin/users`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
@@ -977,6 +1026,12 @@ export async function createUserAdmin({ phoneNumber, fullName, roleId, nationalI
       referrer: referrer || null,
       key_ttl_days: keyTtlDays || 14,
       max_devices: Number(maxDevices) || 1,
+      tahesab_code: Number(tahesabCode),
+      create_in_tahesab: !!createInTahesab,
+      opening_gold_grams: Number(openingGoldGrams) || 0,
+      opening_gold_side: openingGoldSide || "creditor",
+      opening_cash_toman: Number(openingCashToman) || 0,
+      opening_cash_side: openingCashSide || "creditor",
     }),
   });
   if (!res.ok) {

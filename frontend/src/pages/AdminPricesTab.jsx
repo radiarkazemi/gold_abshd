@@ -895,6 +895,46 @@ export default function AdminPricesTab() {
     }
   }
 
+  async function movePin(card, delta) {
+    const pins = sortPriceCards(cards).filter(isPinnedCard);
+    const idx = pins.findIndex(
+      (c) => Number(c.goldbridge_item_id) === Number(card.goldbridge_item_id),
+    );
+    const next = idx + delta;
+    if (idx < 0 || next < 0 || next >= pins.length) return;
+    const ordered = pins.slice();
+    const [row] = ordered.splice(idx, 1);
+    ordered.splice(next, 0, row);
+    const orderById = new Map(ordered.map((c, i) => [Number(c.goldbridge_item_id), i + 1]));
+    busyIdRef.current = card.goldbridge_item_id;
+    setBusyId(card.goldbridge_item_id);
+    setCards((prev) =>
+      syncMirroredCardQuotes(
+        (prev || []).map((c) => {
+          const order = orderById.get(Number(c.goldbridge_item_id));
+          return order == null ? c : { ...c, sort_order: order };
+        }),
+      ),
+    );
+    try {
+      let latest = null;
+      for (const c of ordered) {
+        const sortOrder = orderById.get(Number(c.goldbridge_item_id));
+        if (Number(c.sort_order) === sortOrder) continue;
+        latest = await setPriceCardEnabled(c.goldbridge_item_id, !!c.is_enabled, { sortOrder });
+      }
+      if (Array.isArray(latest)) setCards(syncMirroredCardQuotes(latest));
+      fetchGenRef.current += 1;
+      showToast("ترتیب پین ذخیره شد");
+    } catch (e) {
+      reload({ force: true });
+      alert(e?.message || "خطا در جابه‌جایی پین");
+    } finally {
+      busyIdRef.current = null;
+      setBusyId(null);
+    }
+  }
+
   async function toggleOrderable(card, side) {
     busyIdRef.current = card.goldbridge_item_id;
     setBusyId(card.goldbridge_item_id);
@@ -1179,6 +1219,9 @@ export default function AdminPricesTab() {
       <div className={`price-desk__grid ${view === "compact" ? "is-compact" : ""}`}>
         {filtered.length === 0 && <div className="price-desk__empty">قیمتی با این مشخصات پیدا نشد.</div>}
         {filtered.map((c) => {
+          const pinRank = sortPriceCards(cards).filter(isPinnedCard).findIndex(
+            (p) => Number(p.goldbridge_item_id) === Number(c.goldbridge_item_id),
+          );
           const busy = busyId === c.goldbridge_item_id;
           const badge = statusBadge(c);
           const blocked = isBlocked(c) && !c.override_source_restriction;
@@ -1198,23 +1241,47 @@ export default function AdminPricesTab() {
                   <h2>
                     {c.display_name}
                     {isMain && <em className="price-desk__tag">اصلی روز</em>}
-                    {pinned && <em className="price-desk__tag">پین</em>}
+                    {pinned && <em className="price-desk__tag">پین {fa(pinRank + 1)}</em>}
                   </h2>
                   <span className="price-desk__sub">{cardSubtitle(c)}</span>
                 </div>
                 <div className="price-desk__head-actions">
                   {!isMain && (
-                    <button
-                      type="button"
-                      className={`price-desk__pin ${pinned ? "is-on" : ""}`}
-                      disabled={busy}
-                      aria-pressed={pinned}
-                      aria-label={pinned ? `برداشتن پین ${c.display_name}` : `پین ${c.display_name}`}
-                      title={pinned ? "برداشتن پین" : "پین"}
-                      onClick={() => togglePin(c)}
-                    >
-                      <PinIcon filled={pinned} />
-                    </button>
+                    <>
+                      {pinned && (
+                        <span className="price-desk__pin-moves">
+                          <button
+                            type="button"
+                            disabled={busy || pinRank <= 0}
+                            aria-label={`بالا بردن پین ${c.display_name}`}
+                            title="پین بالاتر"
+                            onClick={() => movePin(c, -1)}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy || pinRank < 0 || pinRank >= sortPriceCards(cards).filter(isPinnedCard).length - 1}
+                            aria-label={`پایین بردن پین ${c.display_name}`}
+                            title="پین پایین‌تر"
+                            onClick={() => movePin(c, 1)}
+                          >
+                            ↓
+                          </button>
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        className={`price-desk__pin ${pinned ? "is-on" : ""}`}
+                        disabled={busy}
+                        aria-pressed={pinned}
+                        aria-label={pinned ? `برداشتن پین ${c.display_name}` : `پین ${c.display_name}`}
+                        title={pinned ? "برداشتن پین" : "پین"}
+                        onClick={() => togglePin(c)}
+                      >
+                        <PinIcon filled={pinned} />
+                      </button>
+                    </>
                   )}
                   <CardIcon card={c} />
                 </div>

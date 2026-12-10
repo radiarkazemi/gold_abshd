@@ -69,6 +69,40 @@ def test_db_guard_allows_test_blocks_main():
     assert ok is False
 
 
+def test_payload_has_moshtari_code():
+    assert tahesab.payload_has_moshtari_code(
+        {"DoListMoshtari": [{"Code": 1500, "Name": "ali"}]},
+        1500,
+    )
+    assert not tahesab.payload_has_moshtari_code({"ERROR": "هیچ رکوردی یافت نشد"}, 1500)
+    assert not tahesab.payload_has_moshtari_code([{"Code": 12}], 1500)
+
+
+def test_opening_balance_splits_opposite_signs():
+    same = tahesab.opening_balance_legs(1.5, 1000)
+    assert same == [{"is_bedehi_or_talab": 0, "vazn": 1.5, "toman": 1000.0}]
+    split = tahesab.opening_balance_legs(-2.25, 500)
+    assert split[0]["is_bedehi_or_talab"] == 0
+    assert split[0]["toman"] == 500
+    assert split[0]["vazn"] == 0
+    assert split[1]["is_bedehi_or_talab"] == 1
+    assert split[1]["vazn"] == 2.25
+    assert tahesab.opening_balance_legs(0, 0) == []
+
+
+@patch("app.services.tahesab.enqueue_method", return_value="job")
+def test_queue_opening_balance_uses_talab_bedehi(mock_enqueue):
+    db = MagicMock()
+    n = tahesab.queue_opening_balance(db, 1500, gold_grams=-1, cash_toman=0, ref_id="u1")
+    assert n == 1
+    method, params = mock_enqueue.call_args.args[1], mock_enqueue.call_args.args[2]
+    assert method == "DoNewSanadTalabBedehi"
+    assert params[1] == 1500
+    assert params[7] == 1  # طلب ما = بدهکار
+    assert params[11] == 1.0
+    assert params[9] == "مانده از قبل"
+
+
 def test_sanad_missing_error_is_not_generic_api_failure():
     assert tahesab.sanad_missing_error("سند یافت نشد.") is True
     assert tahesab.sanad_missing_error("فاکتور پیدا نشد") is True

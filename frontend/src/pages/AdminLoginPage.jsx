@@ -75,26 +75,29 @@ export default function AdminLoginPage({ onLoggedIn }) {
           <img className="login__logo" src={logoUrl} alt="آبشده قصر طلا" width="96" height="96" />
           <h1 className="login__title">تایید ورود</h1>
           <p className="login__subtitle">
-            {pending.display_name} — کد پیامک‌شده به شماره موبایل ثبت‌شده را وارد کنید
+            {pending.display_name} — برای اولین ورود، کد ثبت‌نام را وارد کنید
           </p>
 
           <form onSubmit={handleVerifySubmit}>
-            <input
-              type="text"
-              autoFocus
-              inputMode="numeric"
-              placeholder="کد تایید پیامکی"
-              className="login__input"
-              dir="ltr"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
+            {debugCode && (
+              <input
+                type="text"
+                autoFocus
+                inputMode="numeric"
+                placeholder="کد تایید پیامکی"
+                className="login__input"
+                dir="ltr"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            )}
             {debugCode && (
               <p className="login__debug">کد تست (فقط در حالت توسعه): {debugCode}</p>
             )}
             {pending.is_first_activation && (
               <input
                 type="text"
+                autoFocus={!debugCode}
                 placeholder="کد ثبت‌نام (ارائه شده توسط مدیر اصلی)"
                 className="login__input"
                 dir="ltr"

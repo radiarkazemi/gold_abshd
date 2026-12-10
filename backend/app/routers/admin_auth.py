@@ -5,7 +5,6 @@ from sqlalchemy.orm import Session
 
 from app.rate_limit import limiter
 from app.db import get_db
-from app.config import settings
 from app.schemas.admin import AdminLoginIn, AdminLoginOut, AdminVerifyIn
 from app.admin_auth import (
     create_admin_token,
@@ -17,7 +16,6 @@ from app.permissions import PERMISSION_SCOPES
 from app.models_db import AdminUser
 from app.services.admin_accounts import (
     verify_sub_admin_password,
-    send_login_otp,
     verify_login_otp,
     get_sub_admin,
     admin_user_permissions,
@@ -29,8 +27,33 @@ from app.services.admin_devices import register_or_touch_admin_device
 router = APIRouter(prefix="/api/admin/auth", tags=["admin-auth"])
 
 
+def _issue_admin_session(db: Session, admin: AdminUser, device_id: str, device_info: str):
+    """Password already matched. Issue the panel session."""
+    register_or_touch_admin_device(db, admin, device_id, device_info or "")
+    mark_login(db, admin)
+    perms = list(PERMISSION_SCOPES.keys()) if admin.is_super else admin_user_permissions(admin)
+    log_activity(db, admin.username, bool(admin.is_super), "login")
+    token = create_admin_token(
+        admin.username,
+        is_super=bool(admin.is_super),
+        admin_user_id=admin.id,
+        permissions=None if admin.is_super else perms,
+        device_id=device_id,
+    )
+    body = AdminLoginOut(
+        token=token,
+        requires_verification=False,
+        is_super=bool(admin.is_super),
+        display_name=admin.full_name or ("مدیر اصلی" if admin.is_super else admin.username),
+        permissions=perms,
+    )
+    resp = JSONResponse(content=jsonable_encoder(body))
+    attach_admin_session(resp, token, device_id)
+    return resp
+
+
 @router.post("/login", response_model=AdminLoginOut)
-@limiter.limit("5/15minute")
+@limiter.limit("40/15minute")
 async def admin_login(request: Request, payload: AdminLoginIn, db: Session = Depends(get_db)):
     # Single unified check now - the super-admin is just an AdminUser
     # row with is_super=True (auto-seeded once from .env on first
@@ -40,52 +63,27 @@ async def admin_login(request: Request, payload: AdminLoginIn, db: Session = Dep
     if not admin:
         raise HTTPException(status_code=401, detail="نام کاربری یا رمز عبور اشتباه است")
 
-    if admin.is_super:
-        # Super-admin skips OTP entirely - unchanged behavior from before.
-        register_or_touch_admin_device(
-            db, admin, payload.device_id, payload.device_info or ""
-        )
-        mark_login(db, admin)
-        log_activity(db, admin.username, True, "login")
-        token = create_admin_token(
-            admin.username,
-            is_super=True,
-            admin_user_id=admin.id,
-            device_id=payload.device_id,
-        )
-        body = AdminLoginOut(
-            token=token,
-            requires_verification=False,
-            is_super=True,
-            display_name=admin.full_name or "مدیر اصلی",
-            permissions=list(PERMISSION_SCOPES.keys()),
-        )
-        resp = JSONResponse(content=jsonable_encoder(body))
-        attach_admin_session(resp, token, payload.device_id)
-        return resp
+    # SMS is still a server-log placeholder, so a second admin could not
+    # finish login. Activated accounts enter with the password. The
+    # super-admin path is the same.
+    if admin.is_super or admin.activated_at is not None:
+        return _issue_admin_session(db, admin, payload.device_id, payload.device_info or "")
 
-    # Sub-admin: password is step 1 only. On success, send an OTP and
-    # tell the frontend to go to the verification page instead of
-    # issuing a token yet.
-    try:
-        code = send_login_otp(db, admin)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
+    # First activation still needs the registration key. SMS is not sent.
     return AdminLoginOut(
         token=None,
         requires_verification=True,
         admin_user_id=admin.id,
-        is_first_activation=admin.activated_at is None,
+        is_first_activation=True,
         is_super=False,
         display_name=admin.full_name or admin.username,
         permissions=admin_user_permissions(admin),
-        debug_code=code if settings.DEBUG_OTP else None,
+        debug_code=None,
     )
 
 
 @router.post("/verify", response_model=AdminLoginOut)
-@limiter.limit("5/15minute")
+@limiter.limit("40/15minute")
 async def admin_verify(request: Request, payload: AdminVerifyIn, db: Session = Depends(get_db)):
     """Step 2 for a sub-admin: SMS code (and, on first login, the
     registration key handed out at account creation)."""
@@ -94,7 +92,13 @@ async def admin_verify(request: Request, payload: AdminVerifyIn, db: Session = D
         raise HTTPException(status_code=404, detail="حساب پیدا نشد")
 
     try:
-        sub_admin = verify_login_otp(db, sub_admin, payload.code, payload.registration_key)
+        sub_admin = verify_login_otp(
+            db,
+            sub_admin,
+            payload.code,
+            payload.registration_key,
+            require_otp=False,
+        )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

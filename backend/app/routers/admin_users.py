@@ -1,7 +1,11 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from datetime import datetime, time
+import asyncio
+import json
 import logging
+import time as time_mod
+import uuid
 
 from app.db import get_db
 from app.admin_auth import require_permission
@@ -9,6 +13,7 @@ from app.models_db import Order, BalanceTransaction, User
 from app.schemas.admin import (
     UserSummaryOut, UserDetailOut, TransactionOut, BalanceAdjustIn, BlockUserIn,
     TradingBanUserIn, AdminCreateUserIn, AdminCreateUserOut, AdminUpdateUserIn,
+    AdminProvisionTahesabIn, AdminProvisionTahesabOut,
     TermsAcceptanceSummaryOut, TermsAcceptancesReportOut, BalanceTransactionUpdateIn,
 )
 from app.services.registration import create_user_with_key, delete_user
@@ -58,13 +63,150 @@ def _user_summary(db: Session, user: User) -> UserSummaryOut:
     )
 
 
-@router.post("", response_model=AdminCreateUserOut)
-async def create_user(
-    payload: AdminCreateUserIn,
-    background_tasks: BackgroundTasks,
+def _opening_sides(gold_side: str, cash_side: str) -> tuple[str, str]:
+    gold_side = (gold_side or "creditor").strip().lower()
+    cash_side = (cash_side or "creditor").strip().lower()
+    if gold_side not in ("debtor", "creditor") or cash_side not in ("debtor", "creditor"):
+        raise HTTPException(status_code=400, detail="سمت مانده باید بدهکار یا بستانکار باشد")
+    return gold_side, cash_side
+
+
+def _signed_amount(amount: float, side: str) -> float:
+    value = abs(float(amount or 0))
+    if value == 0:
+        return 0.0
+    return -value if side == "debtor" else value
+
+
+def _parse_tahesab_code(raw) -> int:
+    try:
+        code = int(raw)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="کد مشتری ته‌حساب الزامی است")
+    if code <= 0:
+        raise HTTPException(status_code=400, detail="کد مشتری ته‌حساب باید بزرگ‌تر از صفر باشد")
+    return code
+
+
+async def _require_existing_tahesab_customer(db: Session, code: int) -> None:
+    """App registration is refused until Tahesab already has this code."""
+    if not tahesab.is_configured():
+        raise HTTPException(
+            status_code=503,
+            detail="اتصال ته‌حساب فعال نیست. تا وقتی مشتری در ته‌حساب نباشد، کاربر اپ ساخته نمی‌شود.",
+        )
+    if not tahesab.is_bridge_mode():
+        if tahesab.lookup_moshtari_by_code(code) == code:
+            return
+        raise HTTPException(
+            status_code=400,
+            detail="این کد در ته‌حساب پیدا نشد. اول مشتری را در ته‌حساب بسازید، بعد کاربر اپ را ثبت کنید.",
+        )
+
+    from app.models_db import TahesabOutbox
+
+    oid = tahesab.enqueue_method(
+        db,
+        "DoListMoshtari",
+        [int(code)],
+        ref_type=tahesab.MOSHTARI_LOOKUP_REF,
+        ref_id=f"{code}-{uuid.uuid4().hex[:10]}",
+    )
+    if not oid:
+        raise HTTPException(status_code=503, detail="صف بررسی کد ته‌حساب ساخته نشد")
+    db.commit()
+
+    deadline = time_mod.monotonic() + 22
+    while time_mod.monotonic() < deadline:
+        await asyncio.sleep(0.45)
+        db.expire_all()
+        job = db.query(TahesabOutbox).filter(TahesabOutbox.id == oid).first()
+        if job is None:
+            break
+        if job.status == "done":
+            try:
+                data = json.loads(job.result_json or "null")
+            except json.JSONDecodeError:
+                data = None
+            if tahesab.payload_has_moshtari_code(data, code):
+                return
+            raise HTTPException(
+                status_code=400,
+                detail="این کد در ته‌حساب پیدا نشد. اول مشتری را در ته‌حساب بسازید، بعد کاربر اپ را ثبت کنید.",
+            )
+        if job.status == "error":
+            raise HTTPException(
+                status_code=503,
+                detail="ته‌حساب به جستجوی این کد جواب نداد. پنجره پل باید باز باشد.",
+            )
+    raise HTTPException(
+        status_code=503,
+        detail="پل ته‌حساب در این مدت جواب نداد. پنجره مشکی CMD را باز نگه دارید و دوباره ثبت کنید.",
+    )
+
+
+@router.post("/tahesab", response_model=AdminProvisionTahesabOut)
+async def provision_tahesab_customer(
+    payload: AdminProvisionTahesabIn,
     db: Session = Depends(get_db),
     _admin=Depends(require_permission("add-user")),
 ):
+    """Queue the Tahesab customer and مانده از قبل. Does not create an app user."""
+    code = _parse_tahesab_code(payload.tahesab_code)
+    name = (payload.full_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="نام مشتری برای ساخت در ته‌حساب لازم است")
+    if not tahesab.is_configured():
+        raise HTTPException(status_code=503, detail="اتصال ته‌حساب فعال نیست")
+    gold_side, cash_side = _opening_sides(payload.opening_gold_side, payload.opening_cash_side)
+    gold = _signed_amount(payload.opening_gold_grams, gold_side)
+    cash = _signed_amount(payload.opening_cash_toman, cash_side)
+    try:
+        queued = tahesab.create_moshtari(
+            name=name,
+            tel=payload.phone_number or "",
+            code_meli=payload.national_id or "",
+            moaref=payload.referrer or "",
+            moshtari_code=code,
+            db=db,
+            ref_id=None,
+        )
+        if gold != 0 or cash != 0:
+            tahesab.queue_opening_balance(
+                db,
+                code,
+                gold_grams=gold,
+                cash_toman=cash,
+                ref_id=None,
+            )
+        db.commit()
+    except Exception:
+        logger.exception("[tahesab] provision customer %s failed", code)
+        db.rollback()
+        raise HTTPException(status_code=500, detail="ثبت در صف ته‌حساب ناموفق بود")
+    if queued is None:
+        raise HTTPException(status_code=503, detail="صف ته‌حساب این مشتری را نگرفت")
+    return AdminProvisionTahesabOut(
+        tahesab_code=code,
+        queued=True,
+        message="مشتری در صف ته‌حساب قرار گرفت. وقتی در ته‌حساب ساخته شد، کاربر اپ را با همین کد ثبت کنید.",
+    )
+
+
+@router.post("", response_model=AdminCreateUserOut)
+async def create_user(
+    payload: AdminCreateUserIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("add-user")),
+):
+    tahesab_code = _parse_tahesab_code(payload.tahesab_code)
+    if payload.create_in_tahesab:
+        raise HTTPException(
+            status_code=400,
+            detail="ساخت مشتری در ته‌حساب جدا از ثبت اپ است. اول همان کد را در ته‌حساب بسازید.",
+        )
+    await _require_existing_tahesab_customer(db, tahesab_code)
+
     user, reg_key = create_user_with_key(
         db,
         phone_number=payload.phone_number,
@@ -75,14 +217,9 @@ async def create_user(
         referrer=payload.referrer,
         key_ttl_days=payload.key_ttl_days,
         max_devices=payload.max_devices,
+        user_code=str(tahesab_code),
+        tahesab_moshtari_id=tahesab_code,
     )
-    if tahesab.is_configured():
-        try:
-            tahesab.sync_user_to_tahesab(db, user)
-            db.commit()
-        except Exception:
-            logger.exception("[tahesab] queue moshtari on user create failed for %s", user.id)
-        background_tasks.add_task(tahesab.sync_user_isolated, user.id)
     return AdminCreateUserOut(
         user_id=user.id,
         user_code=user.user_code,
@@ -90,6 +227,7 @@ async def create_user(
         registration_key=reg_key.key,
         expires_at=reg_key.expires_at,
         max_devices=user.max_devices or 1,
+        tahesab_code=tahesab_code,
     )
 
 

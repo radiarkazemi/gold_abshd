@@ -31,6 +31,7 @@ export function formatTehranTime(iso, opts = {}) {
   if (!d) return "—";
   return d.toLocaleTimeString("fa-IR", {
     timeZone: TEHRAN_TZ,
+    hourCycle: "h23",
     hour: "2-digit",
     minute: "2-digit",
     ...opts,
@@ -50,6 +51,26 @@ export function formatTehranDateTime(iso, opts = {}) {
   });
 }
 
+const FA_DIGITS = "۰۱۲۳۴۵۶۷۸۹";
+
+function toFaDigits(value) {
+  return String(value).replace(/\d/g, (d) => FA_DIGITS[Number(d)]);
+}
+
+/** 24-hour Iran clock. fa-IR hour12 is not stable across phones. */
+function tehranH23Parts(d) {
+  const parts = new Intl.DateTimeFormat("en-GB", {
+    timeZone: TEHRAN_TZ,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(d);
+  const bag = {};
+  for (const part of parts) bag[part.type] = part.value;
+  return bag;
+}
+
 /** Price-card stamp: Jalali month/day - hour:minute:second (Asia/Tehran). */
 export function formatTehranMonthDayTime(iso) {
   const d = parseServerDate(iso);
@@ -59,13 +80,8 @@ export function formatTehranMonthDayTime(iso) {
     month: "2-digit",
     day: "2-digit",
   });
-  const timePart = d.toLocaleTimeString("fa-IR", {
-    timeZone: TEHRAN_TZ,
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  });
+  const clock = tehranH23Parts(d);
+  const timePart = toFaDigits(`${clock.hour}:${clock.minute}:${clock.second}`);
   // fa-IR may emit YYYY/MM/DD — keep month/day only.
   const md = datePart.includes("/")
     ? datePart.split("/").slice(-2).join("/")

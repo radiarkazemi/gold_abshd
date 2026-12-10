@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchRoles, createUserAdmin } from "../api";
+import { fetchRoles, createUserAdmin, provisionTahesabCustomer } from "../api";
 import { copyText } from "../utils/clipboard";
 
 export default function AdminAddUserTab() {
@@ -12,6 +12,13 @@ export default function AdminAddUserTab() {
   const [referrer, setReferrer] = useState("");
   const [keyTtlDays, setKeyTtlDays] = useState(14);
   const [maxDevices, setMaxDevices] = useState(1);
+  const [tahesabCode, setTahesabCode] = useState("");
+  const [tahesabNote, setTahesabNote] = useState("");
+  const [provisioning, setProvisioning] = useState(false);
+  const [openingGoldGrams, setOpeningGoldGrams] = useState("");
+  const [openingGoldSide, setOpeningGoldSide] = useState("creditor");
+  const [openingCashToman, setOpeningCashToman] = useState("");
+  const [openingCashSide, setOpeningCashSide] = useState("creditor");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
@@ -30,8 +37,8 @@ export default function AdminAddUserTab() {
   async function handleSubmit(e) {
     e.preventDefault();
     setError("");
-    if (!phoneNumber || !fullName || !roleId || !nationalId) {
-      setError("شماره موبایل، نام، دسته‌بندی و کد ملی الزامی هستند");
+    if (!phoneNumber || !fullName || !roleId || !nationalId || !tahesabCode) {
+      setError("شماره موبایل، نام، دسته‌بندی، کد ملی و کد مشتری ته‌حساب الزامی هستند");
       return;
     }
     setSubmitting(true);
@@ -45,6 +52,12 @@ export default function AdminAddUserTab() {
         referrer,
         keyTtlDays: Number(keyTtlDays),
         maxDevices: Number(maxDevices) || 1,
+        tahesabCode,
+        createInTahesab: false,
+        openingGoldGrams: 0,
+        openingGoldSide,
+        openingCashToman,
+        openingCashSide,
       });
       setResult(res);
     } catch (err) {
@@ -73,6 +86,12 @@ export default function AdminAddUserTab() {
     setNotes("");
     setReferrer("");
     setMaxDevices(1);
+    setTahesabCode("");
+    setTahesabNote("");
+    setOpeningGoldGrams("");
+    setOpeningGoldSide("creditor");
+    setOpeningCashToman("");
+    setOpeningCashSide("creditor");
     setCopied(false);
     setCopyError("");
   }
@@ -82,6 +101,7 @@ export default function AdminAddUserTab() {
       <div className="add-user-result">
         <h3 className="add-user-result__title">کاربر با موفقیت ایجاد شد ✓</h3>
         <p className="add-user-result__phone">{result.phone_number}</p>
+        <p className="add-user-result__phone">کد ته‌حساب: {result.tahesab_code || result.user_code}</p>
 
         <div className="add-user-result__key-box">
           <span className="add-user-result__key-label">کد ثبت‌نام</span>
@@ -105,17 +125,53 @@ export default function AdminAddUserTab() {
     );
   }
 
+  async function handleProvision() {
+    setError("");
+    setTahesabNote("");
+    if (!tahesabCode || !fullName) {
+      setError("برای ساخت در ته‌حساب، کد مشتری و نام لازم است");
+      return;
+    }
+    setProvisioning(true);
+    try {
+      const res = await provisionTahesabCustomer({
+        tahesabCode,
+        fullName,
+        phoneNumber,
+        nationalId,
+        referrer,
+        openingGoldGrams,
+        openingGoldSide,
+        openingCashToman,
+        openingCashSide,
+      });
+      setTahesabNote(res.message || "در صف ته‌حساب قرار گرفت");
+    } catch (err) {
+      setError(err.message || "ثبت در ته‌حساب ناموفق بود");
+    } finally {
+      setProvisioning(false);
+    }
+  }
+
   return (
     <form className="add-user-form" onSubmit={handleSubmit}>
+      <p className="add-user-form__note">
+        ثبت کاربر اپ فقط وقتی انجام می‌شود که همین کد از قبل در ته‌حساب وجود داشته باشد.
+        مشتری جدید را اول با دکمه ته‌حساب بسازید. مانده از قبل همان‌جا ثبت می‌شود.
+        بعد از ساخته شدن در ته‌حساب، ثبت کاربر اپ را بزنید.
+      </p>
+
       <label className="field">
-        <span className="field__label">شماره موبایل</span>
+        <span className="field__label">کد مشتری ته‌حساب</span>
         <input
-          type="tel"
+          type="text"
           className="field__input"
-          value={phoneNumber}
-          onChange={(e) => setPhoneNumber(e.target.value.replace(/[^\d]/g, ""))}
-          placeholder="09121234567"
+          value={tahesabCode}
+          onChange={(e) => setTahesabCode(e.target.value.replace(/[^\d]/g, ""))}
+          placeholder="مثلاً 1500"
           dir="ltr"
+          inputMode="numeric"
+          required
         />
       </label>
 
@@ -128,6 +184,80 @@ export default function AdminAddUserTab() {
           onChange={(e) => setFullName(e.target.value)}
         />
       </label>
+
+      <label className="field">
+        <span className="field__label">شماره موبایل</span>
+        <input
+          type="tel"
+          className="field__input"
+          value={phoneNumber}
+          onChange={(e) => setPhoneNumber(e.target.value.replace(/[^\d]/g, ""))}
+          placeholder="09121234567"
+          dir="ltr"
+        />
+      </label>
+
+      <div className="add-user-form__balance">
+        <label className="field">
+          <span className="field__label">مانده طلا از قبل (گرم)</span>
+          <input
+            type="text"
+            className="field__input"
+            value={openingGoldGrams}
+            onChange={(e) => setOpeningGoldGrams(e.target.value.replace(/[^\d.]/g, ""))}
+            placeholder="0"
+            dir="ltr"
+            inputMode="decimal"
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">سمت طلا</span>
+          <select
+            className="field__input"
+            value={openingGoldSide}
+            onChange={(e) => setOpeningGoldSide(e.target.value)}
+          >
+            <option value="creditor">بستانکار</option>
+            <option value="debtor">بدهکار</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="add-user-form__balance">
+        <label className="field">
+          <span className="field__label">مانده تومان از قبل</span>
+          <input
+            type="text"
+            className="field__input"
+            value={openingCashToman}
+            onChange={(e) => setOpeningCashToman(e.target.value.replace(/[^\d.]/g, ""))}
+            placeholder="0"
+            dir="ltr"
+            inputMode="decimal"
+          />
+        </label>
+        <label className="field">
+          <span className="field__label">سمت تومان</span>
+          <select
+            className="field__input"
+            value={openingCashSide}
+            onChange={(e) => setOpeningCashSide(e.target.value)}
+          >
+            <option value="creditor">بستانکار</option>
+            <option value="debtor">بدهکار</option>
+          </select>
+        </label>
+      </div>
+
+      <button
+        type="button"
+        className="modal-btn"
+        disabled={provisioning}
+        onClick={handleProvision}
+      >
+        {provisioning ? "در حال فرستادن به ته‌حساب…" : "ساخت این کد در ته‌حساب"}
+      </button>
+      {tahesabNote && <p className="add-user-form__note">{tahesabNote}</p>}
 
       <label className="field">
         <span className="field__label">دسته‌بندی (نقش)</span>
@@ -204,7 +334,7 @@ export default function AdminAddUserTab() {
       {error && <p className="field__error">{error}</p>}
 
       <button type="submit" className="modal-btn modal-btn--buy" disabled={submitting || roles.length === 0}>
-        {submitting ? "در حال ایجاد…" : "ایجاد کاربر و دریافت کد ثبت‌نام"}
+        {submitting ? "در حال بررسی کد ته‌حساب…" : "ثبت کاربر اپ"}
       </button>
     </form>
   );

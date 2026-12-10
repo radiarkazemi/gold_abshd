@@ -60,7 +60,10 @@ def register_or_touch_admin_device(
         db.refresh(existing)
         return existing
 
-    max_allowed = max(1, int(admin.max_devices or 1))
+    # Floor of 3: phone browser, installed admin app, and one more desk.
+    # A limit of 1 was evicting the only working session as soon as a
+    # second device id appeared, so login felt stuck to a single account.
+    max_allowed = max(3, int(admin.max_devices or 1))
     current = count_admin_devices(db, admin)
 
     if current >= max_allowed:
