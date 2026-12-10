@@ -382,6 +382,7 @@ function UserDetail({ userId, onClose, onChanged }) {
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="user-detail" onClick={(e) => e.stopPropagation()}>
+        <div className="user-detail__scroll">
         <div className="modal-sheet__handle" />
         {loading || !detail ? (
           <p className="myorders__empty">در حال بارگذاری…</p>
@@ -598,6 +599,7 @@ function UserDetail({ userId, onClose, onChanged }) {
             )}
           </>
         )}
+        </div>
       </div>
       {signaturesOpen && detail && (
         <TermsSignaturesReportModal
