@@ -1744,6 +1744,19 @@ def test_sellers_from_moshtari_payload_filters_group():
     assert sellers[0]["name"] == "فرشاد گلد"
 
 
+def test_seller_list_is_every_member_of_abshode_forosh():
+    tahesab.settings.TAHESAB_ABSHODE_SELLERS_GROUP = "آبشده فروش"
+    payload = {
+        "1": {"Code": 15, "Name": "فرشاد", "GID": 8, "GoroupName": "آبشده فروش"},
+        "2": {"Code": 16, "Name": "منیری", "GID": 8, "GoroupName": "آبشده فروشان"},
+        "3": {"Code": 17, "Name": "دیگر", "GID": 1, "GoroupName": "صندوق"},
+        "4": {"Code": 18, "Name": "همکار", "GID": 8, "GoroupName": "آبشده\u200cفروش"},
+    }
+    sellers = tahesab.sellers_from_moshtari_payload(payload)
+    assert {row["code"] for row in sellers} == {15, 18}
+    assert all(row["group_name"] for row in sellers)
+
+
 @patch("app.services.tahesab.enqueue_method", return_value="outbox-1")
 def test_sync_abshode_sellers_bridge_queues(mock_enqueue):
     tahesab.settings.TAHESAB_MODE = "bridge"
