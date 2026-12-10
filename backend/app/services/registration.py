@@ -106,6 +106,8 @@ def create_user_with_key(
     referrer: str | None = None,
     key_ttl_days: int = KEY_DEFAULT_TTL_DAYS,
     max_devices: int = 1,
+    user_code: str | None = None,
+    tahesab_moshtari_id: int | None = None,
 ) -> tuple[User, RegistrationKey]:
     """
     Admin-only user provisioning: creates the account and issues its
@@ -131,8 +133,26 @@ def create_user_with_key(
     if not role:
         raise HTTPException(status_code=400, detail="دسته‌بندی انتخاب‌شده پیدا نشد")
 
+    chosen = (user_code or "").strip()
+    if chosen:
+        if not chosen.isdigit() or int(chosen) <= 0:
+            raise HTTPException(status_code=400, detail="کد مشتری ته‌حساب باید عدد باشد")
+        if db.query(User).filter(User.user_code == chosen).first():
+            raise HTTPException(status_code=400, detail="این کد مشتری قبلاً در اپ ثبت شده است")
+    else:
+        chosen = _generate_user_code(db)
+
+    if tahesab_moshtari_id is not None:
+        taken = (
+            db.query(User)
+            .filter(User.tahesab_moshtari_id == int(tahesab_moshtari_id))
+            .first()
+        )
+        if taken:
+            raise HTTPException(status_code=400, detail="این کد ته‌حساب قبلاً به مشتری دیگری وصل شده است")
+
     user = User(
-        user_code=_generate_user_code(db),
+        user_code=chosen,
         phone_number=phone_number,
         full_name=full_name,
         role_id=role_id,
@@ -140,6 +160,7 @@ def create_user_with_key(
         notes=notes,
         referrer=referrer,
         max_devices=max_devices,
+        tahesab_moshtari_id=int(tahesab_moshtari_id) if tahesab_moshtari_id is not None else None,
     )
     db.add(user)
     db.commit()

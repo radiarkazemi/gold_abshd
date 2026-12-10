@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import re
+import uuid
 from datetime import datetime, timedelta
 from typing import Any
 from urllib.parse import urlparse
@@ -35,6 +36,8 @@ logger = logging.getLogger(__name__)
 _PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
 # Docs: {"getmandehesabbycode":["1","2"]} → {MandeHesab:[{Code, MandeyeVazni, MandeyeMali, ...}]}
+# API 10.1405.09.14 also adds settlement-day balance on GetMandeHesabByTarikh.
+# The live card still uses getmandehesabbycode (current مانده, not a past date).
 MANDE_METHOD = "getmandehesabbycode"
 # Docs: {"DoListAsnad":[Count_Last, Moshtari_Code, Az, Ta, FilterNoSanad, Mande_Jens_Felez]}
 ASNAD_METHOD = "DoListAsnad"
@@ -1812,6 +1815,83 @@ def create_moshtari(
     except (TypeError, ValueError):
         logger.error("[tahesab] DoNewMoshtari missing OK code: %s", payload)
         return None
+
+
+def opening_balance_legs(gold_grams: float, cash_toman: float) -> list[dict[str, float | int]]:
+    """Split مانده از قبل into DoNewSanadTalabBedehi rows.
+
+    App sign: positive = بستانکار (shop owes the customer), negative = بدهکار.
+    Tahesab IsBedehiOrTalab_0_1: 0 = بدهی ما, 1 = طلب ما.
+    Opposite gold/cash signs become two documents.
+    """
+    buckets: dict[int, list[float]] = {0: [0.0, 0.0], 1: [0.0, 0.0]}
+    gold = float(gold_grams or 0)
+    cash = float(cash_toman or 0)
+    if gold > 0:
+        buckets[0][0] = gold
+    elif gold < 0:
+        buckets[1][0] = abs(gold)
+    if cash > 0:
+        buckets[0][1] = cash
+    elif cash < 0:
+        buckets[1][1] = abs(cash)
+    legs: list[dict[str, float | int]] = []
+    for flag, (vazn, toman) in buckets.items():
+        if vazn or toman:
+            legs.append({"is_bedehi_or_talab": flag, "vazn": vazn, "toman": toman})
+    return legs
+
+
+def queue_opening_balance(
+    db: Session,
+    moshtari_code: int,
+    *,
+    gold_grams: float = 0,
+    cash_toman: float = 0,
+    ref_id: str | None = None,
+) -> int:
+    """Queue مانده از قبل on an existing Tahesab customer code."""
+    if not is_configured():
+        return 0
+    legs = opening_balance_legs(gold_grams, cash_toman)
+    if not legs:
+        return 0
+    when = datetime.now(TEHRAN_TZ)
+    j = _to_jalali(when)
+    queued = 0
+    for leg in legs:
+        flag = int(leg["is_bedehi_or_talab"])
+        factor = f"OB{flag}{int(moshtari_code):06d}{uuid.uuid4().hex}"[:40]
+        params = [
+            int(settings.TAHESAB_SABTE_KOL),
+            int(moshtari_code),
+            -1,
+            1,
+            int(j.year),
+            int(j.month),
+            int(j.day),
+            flag,
+            _scale_amount(float(leg["toman"])),
+            "مانده از قبل",
+            "مانده از قبل",
+            float(leg["vazn"]),
+            factor,
+            -1,
+            -1,
+            0,
+            "",
+            0,
+        ]
+        oid = enqueue_method(
+            db,
+            "DoNewSanadTalabBedehi",
+            params,
+            ref_type="opening",
+            ref_id=f"{ref_id or moshtari_code}:{flag}",
+        )
+        if oid:
+            queued += 1
+    return queued
 
 
 def create_sanad_buy_sale_gold(

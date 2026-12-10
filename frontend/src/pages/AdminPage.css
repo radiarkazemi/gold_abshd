@@ -811,6 +811,27 @@
   flex-direction: column;
 }
 
+.add-user-form__note {
+  margin: 0 0 14px;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.add-user-form__check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  font-size: 14px;
+}
+
+.add-user-form__balance {
+  display: grid;
+  grid-template-columns: 1.4fr 0.8fr;
+  gap: 10px;
+}
+
 .add-user-result {
   text-align: center;
   padding: 10px 0;

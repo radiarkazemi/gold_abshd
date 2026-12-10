@@ -63,6 +63,15 @@ class AdminCreateUserIn(BaseModel):
     referrer: Optional[str] = None
     key_ttl_days: int = 14
     max_devices: int = 1
+    # Existing Tahesab account code. Becomes the app customer code too.
+    tahesab_code: int
+    # Queue DoNewMoshtari with this code. Off when the account already exists.
+    create_in_tahesab: bool = False
+    # مانده از قبل. Positive amounts; side says بدهکار or بستانکار.
+    opening_gold_grams: float = 0
+    opening_gold_side: str = "creditor"  # debtor | creditor
+    opening_cash_toman: float = 0
+    opening_cash_side: str = "creditor"
 
 
 class AdminCreateUserOut(BaseModel):
@@ -72,6 +81,7 @@ class AdminCreateUserOut(BaseModel):
     registration_key: str  # shown ONCE at creation time - hand this to the user
     expires_at: datetime
     max_devices: int = 1
+    tahesab_code: int | None = None
 
 
 class AdminUpdateUserIn(BaseModel):

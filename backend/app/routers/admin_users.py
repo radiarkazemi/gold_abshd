@@ -1,4 +1,4 @@
-from fastapi import APIRouter, BackgroundTasks, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 from datetime import datetime, time
 import logging
@@ -61,10 +61,33 @@ def _user_summary(db: Session, user: User) -> UserSummaryOut:
 @router.post("", response_model=AdminCreateUserOut)
 async def create_user(
     payload: AdminCreateUserIn,
-    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     _admin=Depends(require_permission("add-user")),
 ):
+    try:
+        tahesab_code = int(payload.tahesab_code)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="کد مشتری ته‌حساب الزامی است")
+    if tahesab_code <= 0:
+        raise HTTPException(status_code=400, detail="کد مشتری ته‌حساب باید بزرگ‌تر از صفر باشد")
+
+    gold_side = (payload.opening_gold_side or "creditor").strip().lower()
+    cash_side = (payload.opening_cash_side or "creditor").strip().lower()
+    if gold_side not in ("debtor", "creditor") or cash_side not in ("debtor", "creditor"):
+        raise HTTPException(status_code=400, detail="سمت مانده باید بدهکار یا بستانکار باشد")
+
+    def _signed(amount: float, side: str) -> float:
+        value = abs(float(amount or 0))
+        if value == 0:
+            return 0.0
+        return -value if side == "debtor" else value
+
+    gold = _signed(payload.opening_gold_grams, gold_side)
+    cash = _signed(payload.opening_cash_toman, cash_side)
+    needs_tahesab = bool(payload.create_in_tahesab) or gold != 0 or cash != 0
+    if needs_tahesab and not tahesab.is_configured():
+        raise HTTPException(status_code=503, detail="اتصال ته‌حساب فعال نیست")
+
     user, reg_key = create_user_with_key(
         db,
         phone_number=payload.phone_number,
@@ -75,14 +98,35 @@ async def create_user(
         referrer=payload.referrer,
         key_ttl_days=payload.key_ttl_days,
         max_devices=payload.max_devices,
+        user_code=str(tahesab_code),
+        tahesab_moshtari_id=tahesab_code,
     )
-    if tahesab.is_configured():
+    if needs_tahesab:
         try:
-            tahesab.sync_user_to_tahesab(db, user)
+            if payload.create_in_tahesab:
+                tahesab.create_moshtari(
+                    name=user.full_name or user.phone_number or f"کاربر {tahesab_code}",
+                    tel=user.phone_number or "",
+                    code_meli=user.national_id or "",
+                    moaref=user.referrer or "",
+                    moshtari_code=tahesab_code,
+                    db=db,
+                    ref_id=user.id,
+                )
+            if gold != 0 or cash != 0:
+                tahesab.queue_opening_balance(
+                    db,
+                    tahesab_code,
+                    gold_grams=gold,
+                    cash_toman=cash,
+                    ref_id=user.id,
+                )
+            tahesab.enqueue_mande_for_user(db, user)
             db.commit()
         except Exception:
-            logger.exception("[tahesab] queue moshtari on user create failed for %s", user.id)
-        background_tasks.add_task(tahesab.sync_user_isolated, user.id)
+            logger.exception("[tahesab] queue customer %s failed", tahesab_code)
+            db.rollback()
+            raise HTTPException(status_code=500, detail="ثبت در صف ته‌حساب ناموفق بود")
     return AdminCreateUserOut(
         user_id=user.id,
         user_code=user.user_code,
@@ -90,6 +134,7 @@ async def create_user(
         registration_key=reg_key.key,
         expires_at=reg_key.expires_at,
         max_devices=user.max_devices or 1,
+        tahesab_code=tahesab_code,
     )
 
 
