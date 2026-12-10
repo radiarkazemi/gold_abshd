@@ -5,7 +5,7 @@ import App from "./App.jsx";
 import { APP_BUILD_V, BRAND_V } from "./brandAssets.js";
 import { applyAdminPwaManifest, isAdminPanelPath, ADMIN_PANEL_SCOPE } from "./utils/adminManifest.js";
 
-import { signalAppUpdateAvailable, APPLIED_UPDATE_KEY } from "./components/UpdatePrompt.jsx";
+import { signalAppUpdateAvailable, applyAppUpdateNow, APPLIED_UPDATE_KEY } from "./components/UpdatePrompt.jsx";
 
 // Admin PWA: swap manifest/title before React mounts (Safari reads head early).
 // Keep a trailing slash so the URL stays inside scope /admin-hs-panel/.
@@ -77,15 +77,41 @@ if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     if (!reg) return;
     const ping = () => reg.update().catch(() => {});
     ping();
-    setInterval(ping, 5 * 60 * 1000);
+    setInterval(ping, 20 * 1000);
+    const offer = () => {
+      if (!navigator.serviceWorker.controller) return;
+      if (reg.waiting || reg.installing) signalAppUpdateAvailable();
+    };
+    if (reg.waiting) offer();
     reg.addEventListener("updatefound", () => {
       const installing = reg.installing;
       if (!installing) return;
-      installing.addEventListener("statechange", () => {
-        if (installing.state === "installed" && navigator.serviceWorker.controller) {
+      const onState = () => {
+        if (
+          (installing.state === "installed" || installing.state === "activated")
+          && navigator.serviceWorker.controller
+        ) {
           signalAppUpdateAvailable();
         }
-      });
+      };
+      onState();
+      installing.addEventListener("statechange", onState);
+    });
+    navigator.serviceWorker.addEventListener("message", (event) => {
+      if (event.data?.type === "APP_UPDATE_AVAILABLE") {
+        signalAppUpdateAvailable(event.data.build);
+      }
+      if (event.data?.type === "APPLY_APP_UPDATE") {
+        try {
+          const url = new URL(event.data.url || window.location.href);
+          const here = window.location.pathname.includes("/admin");
+          const there = url.pathname.includes("/admin");
+          if (here !== there) return;
+        } catch {
+          /* reload this app anyway */
+        }
+        applyAppUpdateNow(event.data.build);
+      }
     });
   });
 }
@@ -104,7 +130,6 @@ if (typeof window !== "undefined") {
       const remote = data?.build;
       if (!remote) return;
       if (remote === knownBuild) {
-        // Running build matches server — clear any prior update attempt.
         try {
           sessionStorage.removeItem(APPLIED_UPDATE_KEY);
         } catch {
@@ -112,14 +137,7 @@ if (typeof window !== "undefined") {
         }
         return;
       }
-      // Avoid infinite banner if version.json was manually bumped ahead of the
-      // baked APP_BUILD_V (or a reload still served a stale bundle).
-      try {
-        if (sessionStorage.getItem(APPLIED_UPDATE_KEY) === remote) return;
-      } catch {
-        /* ignore */
-      }
-      window.dispatchEvent(new CustomEvent("app-update-available", { detail: { build: remote } }));
+      signalAppUpdateAvailable(remote);
     } catch {
       // offline / transient — ignore
     } finally {
@@ -127,10 +145,12 @@ if (typeof window !== "undefined") {
     }
   }
   setTimeout(checkForDeploy, 500);
-  setInterval(checkForDeploy, 30_000);
+  setInterval(checkForDeploy, 20_000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") checkForDeploy();
   });
+  window.addEventListener("focus", checkForDeploy);
+  window.addEventListener("pageshow", checkForDeploy);
 }
 
 createRoot(document.getElementById("root")).render(

@@ -2,19 +2,69 @@
    - Shows a brief heads-up / popup card (not sound-only)
    - Prefers custom in-app sound via open clients; OS default only as fallback
    - Handles Web Push when the panel is backgrounded / phone locked
-   Query-string on the script URL (APP_BUILD_V) forces browsers to
-   fetch a fresh SW on every deploy. */
+   The build id below is rewritten on every production build so an
+   already-installed PWA sees a new worker and can offer بروزرسانی. */
+const APP_BUILD = "dev";
+const BUILD_CACHE = "ghasrtala-build";
+
+async function announceAppUpdate() {
+  const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  for (const client of clients) {
+    try {
+      client.postMessage({ type: "APP_UPDATE_AVAILABLE", build: APP_BUILD });
+    } catch {
+      /* ignore */
+    }
+  }
+  const stamp = Date.now();
+  const notices = [
+    {
+      title: "نسخه جدید اپ مشتری",
+      tag: "app-update-client",
+      url: `/?_upd=${stamp}`,
+    },
+    {
+      title: "نسخه جدید پنل مدیریت",
+      tag: "app-update-admin",
+      url: `/admin-hs-panel/?_upd=${stamp}`,
+    },
+  ];
+  for (const notice of notices) {
+    try {
+      await self.registration.showNotification(notice.title, {
+        body: "برای دیدن تغییرات، بروزرسانی را بزنید",
+        dir: "rtl",
+        lang: "fa",
+        tag: notice.tag,
+        renotify: true,
+        requireInteraction: true,
+        data: { kind: "app_update", url: notice.url },
+        actions: [{ action: "update", title: "بروزرسانی" }],
+      });
+    } catch {
+      /* Notification permission is optional; the in-app bar still shows. */
+    }
+  }
+}
 
 self.addEventListener("install", (event) => {
-  self.skipWaiting();
+  // First install takes control immediately. An update stays waiting so the
+  // open PWA can show the بروزرسانی button instead of swapping silently.
+  if (!self.registration.active) {
+    self.skipWaiting();
+    return;
+  }
+  event.waitUntil(announceAppUpdate());
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     (async () => {
+      const cache = await caches.open(BUILD_CACHE);
+      await cache.put("build", new Response(APP_BUILD));
       await self.clients.claim();
       const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
+      await Promise.all(keys.filter((k) => k !== BUILD_CACHE).map((k) => caches.delete(k)));
     })()
   );
 });
@@ -186,6 +236,28 @@ self.addEventListener("push", (event) => {
   );
 });
 
+function openFreshWindow(url) {
+  const target = absoluteUrl(url || "/");
+  return self.clients.matchAll({ type: "window", includeUncontrolled: true }).then(async (all) => {
+    const wantedAdmin = target.includes("/admin");
+    for (const client of all) {
+      const href = client.url || "";
+      const isAdmin = href.includes("/admin");
+      if (wantedAdmin !== isAdmin) continue;
+      if ("focus" in client) await client.focus();
+      if ("navigate" in client) {
+        try {
+          await client.navigate(target);
+          return;
+        } catch {
+          /* fall through */
+        }
+      }
+    }
+    if (self.clients.openWindow) await self.clients.openWindow(target);
+  });
+}
+
 self.addEventListener("notificationclick", (event) => {
   const action = event.action;
   if (action === "dismiss") {
@@ -193,8 +265,25 @@ self.addEventListener("notificationclick", (event) => {
     return;
   }
   event.notification.close();
-  const url =
-    (event.notification.data && event.notification.data.url) || ADMIN_PATH;
+  const data = event.notification.data || {};
+  if (data.kind === "app_update" || action === "update") {
+    const raw = data.url || "/";
+    event.waitUntil((async () => {
+      const dest = new URL(raw, self.location.origin);
+      dest.searchParams.set("_upd", String(Date.now()));
+      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of all) {
+        try {
+          client.postMessage({ type: "APPLY_APP_UPDATE", url: dest.href });
+        } catch {
+          /* ignore */
+        }
+      }
+      await openFreshWindow(dest.href);
+    })());
+    return;
+  }
+  const url = data.url || ADMIN_PATH;
   event.waitUntil(openAdminPanel(url));
 });
 
