@@ -307,7 +307,18 @@ export async function fetchMe() {
   const res = await fetch(`${API_BASE}/api/auth/me`, {
     headers: { ...authHeaders() },
   });
-  if (!res.ok) throw new Error("Not authenticated");
+  // Only a real 401 ends the session. A 502 while the API restarts for a
+  // deploy must not look like "logged out".
+  if (res.status === 401) {
+    const err = new Error("Not authenticated");
+    err.status = 401;
+    throw err;
+  }
+  if (!res.ok) {
+    const err = new Error("temporarily unavailable");
+    err.status = res.status;
+    throw err;
+  }
   return res.json();
 }
 
@@ -918,6 +929,19 @@ export async function fetchRoles() {
     headers: { ...adminAuthHeaders() },
   });
   if (!res.ok) throw new Error("Failed to fetch roles");
+  return res.json();
+}
+
+export async function refreshRolesFromTahesab() {
+  const res = await fetch(`${API_BASE}/api/admin/roles/from-tahesab`, {
+    method: "POST",
+    headers: { ...adminAuthHeaders() },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const detail = err.detail;
+    throw new Error(typeof detail === "string" ? detail : "بازخوانی گروه‌ها از ته‌حساب ناموفق بود");
+  }
   return res.json();
 }
 

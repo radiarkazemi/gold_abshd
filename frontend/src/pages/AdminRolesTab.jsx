@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchRoles, createRole, updateRoleCommission, fetchPrice, openPriceSocket } from "../api";
+import { fetchRoles, refreshRolesFromTahesab, updateRoleCommission, fetchPrice, openPriceSocket } from "../api";
 import { personalizePrice } from "../utils/priceCommission";
 
 function emptyLimits(role) {
@@ -133,13 +133,9 @@ export default function AdminRolesTab() {
   const [roles, setRoles] = useState([]);
   const [rawGoldCard, setRawGoldCard] = useState(null);
   const [loading, setLoading] = useState(true);
-  const [newName, setNewName] = useState("");
-  const [newLimits, setNewLimits] = useState(emptyLimits(null));
-  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
-
-  const newMinAmount = autoAmountFromWeight(newLimits.minWeight, rawGoldCard);
-  const newMaxAmount = autoAmountFromWeight(newLimits.maxWeight, rawGoldCard);
 
   function reload() {
     fetchRoles()
@@ -165,36 +161,44 @@ export default function AdminRolesTab() {
     };
   }, []);
 
-  async function handleCreate(e) {
-    e.preventDefault();
+  async function handleRefresh() {
     setError("");
-    if (!newName.trim()) {
-      setError("نام دسته‌بندی الزامی است");
-      return;
-    }
+    setNotice("");
+    setRefreshing(true);
     try {
-      await createRole(newName.trim(), "fixed", 0, limitsPayload(newLimits, rawGoldCard));
-      setNewName("");
-      setNewLimits(emptyLimits(null));
-      setShowAdvanced(false);
-      reload();
+      const result = await refreshRolesFromTahesab();
+      setRoles(result.roles || []);
+      const made = (result.created || []).length;
+      const gone = (result.removed || []).length;
+      const parts = ["گروه‌ها از ته‌حساب خوانده شد."];
+      if (made) parts.push(`${made} گروه تازه ساخته شد.`);
+      if (gone) parts.push(`${gone} گروهی که در ته‌حساب نبود حذف شد.`);
+      if (!made && !gone) parts.push("گروه تازه‌ای نبود.");
+      setNotice(parts.join(" "));
     } catch (e) {
-      setError(e.message || "خطا در ایجاد دسته‌بندی");
+      setError(e.message || "بازخوانی گروه‌ها ناموفق بود");
+    } finally {
+      setRefreshing(false);
     }
   }
 
   return (
     <div>
       <p className="notice-editor__hint" style={{ marginBottom: 12 }}>
-        کارمزد هر کارت را از صفحه «قیمت‌ها» تنظیم کنید. اینجا فقط دسته‌بندی و محدودیت‌ها ساخته می‌شود.
-        مبلغ تومان از وزن × قیمت زنده گرم ۱۸ محاسبه می‌شود و با تغییر قیمت طلا خودکار به‌روز می‌ماند.
+        گروه‌ها فقط از ته‌حساب می‌آیند. بازخوانی، کارمزد گروه‌های باقی‌مانده را عوض نمی‌کند و گروهی که در ته‌حساب نیست را برمی‌دارد.
+        کارمزد هر کارت در صفحه «قیمت‌ها» است.
       </p>
+      <button type="button" className="modal-btn modal-btn--buy" onClick={handleRefresh} disabled={refreshing}>
+        {refreshing ? "در حال خواندن از ته‌حساب…" : "بازخوانی گروه‌ها از ته‌حساب"}
+      </button>
+      {notice && <p className="notice-editor__hint">{notice}</p>}
+      {error && <p className="field__error">{error}</p>}
 
       <h3 className="notice-editor__hint">دسته‌بندی‌های موجود</h3>
       {loading ? (
         <p className="myorders__empty">در حال بارگذاری…</p>
       ) : roles.length === 0 ? (
-        <p className="myorders__empty">هنوز دسته‌بندی‌ای ساخته نشده.</p>
+        <p className="myorders__empty">هنوز گروهی از ته‌حساب خوانده نشده.</p>
       ) : (
         <div className="role-list">
           {roles.map((r) => (
@@ -202,77 +206,6 @@ export default function AdminRolesTab() {
           ))}
         </div>
       )}
-
-      <h3 className="notice-editor__hint" style={{ marginTop: 24 }}>
-        افزودن دسته‌بندی جدید
-      </h3>
-      <form className="add-user-form" onSubmit={handleCreate}>
-        <label className="field">
-          <span className="field__label">نام دسته‌بندی</span>
-          <input
-            type="text"
-            className="field__input"
-            value={newName}
-            onChange={(e) => setNewName(e.target.value)}
-            placeholder="مثلا: همکار ویترین دار"
-          />
-        </label>
-
-        <button
-          type="button"
-          className="role-row__toggle"
-          onClick={() => setShowAdvanced((s) => !s)}
-        >
-          {showAdvanced ? "بستن تنظیمات پیشرفته ‹" : "تنظیمات پیشرفته (اختیاری) ›"}
-        </button>
-
-        {showAdvanced && (
-          <>
-            <div className="role-row__advanced-grid">
-              <label className="order-limits-box__field">
-                <span>حداقل وزن (گرم ۱۸) — خالی = پیش‌فرض عمومی</span>
-                <input
-                  type="number"
-                  value={newLimits.minWeight}
-                  onChange={(e) => setNewLimits({ ...newLimits, minWeight: e.target.value })}
-                />
-              </label>
-              <label className="order-limits-box__field">
-                <span>حداکثر وزن (گرم ۱۸)</span>
-                <input
-                  type="number"
-                  value={newLimits.maxWeight}
-                  onChange={(e) => setNewLimits({ ...newLimits, maxWeight: e.target.value })}
-                />
-              </label>
-              <label className="order-limits-box__field">
-                <span>حداقل مبلغ (تومان) — خودکار از قیمت گرم ۱۸</span>
-                <input type="number" value={newMinAmount} readOnly />
-              </label>
-              <label className="order-limits-box__field">
-                <span>حداکثر مبلغ (تومان) — خودکار از قیمت گرم ۱۸</span>
-                <input type="number" value={newMaxAmount} readOnly />
-              </label>
-            </div>
-            <label className="order-limits-box__field" style={{ marginBottom: 14 }}>
-              <span>نحوه نمایش قیمت به کاربران این دسته</span>
-              <select
-                className="field__input"
-                value={newLimits.priceLabelMode}
-                onChange={(e) => setNewLimits({ ...newLimits, priceLabelMode: e.target.value })}
-              >
-                <option value="mesghal_and_gram18">مثقال ۱۷ + گرم ۱۸</option>
-                <option value="gram18_only">فقط گرم ۱۸</option>
-              </select>
-            </label>
-          </>
-        )}
-
-        {error && <p className="field__error">{error}</p>}
-        <button type="submit" className="modal-btn modal-btn--buy">
-          ایجاد دسته‌بندی
-        </button>
-      </form>
     </div>
   );
 }

@@ -835,6 +835,113 @@ def parse_gorooh_rows(payload: Any) -> list[dict[str, Any]]:
     return out
 
 
+def group_names_from_gorooh_payload(payload: Any) -> list[str]:
+    """Group names from a DoListGorooh body, in Tahesab order."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for row in parse_gorooh_rows(payload):
+        key = _normalize_person_name(row["name"])
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        names.append(row["name"])
+    return names
+
+
+def group_names_from_customer_payload(payload: Any) -> list[str]:
+    """Distinct GoroupName values already stored on a customer list."""
+    names: list[str] = []
+    seen: set[str] = set()
+    for row in parse_moshtari_detail_rows(payload):
+        name = (row.get("group_name") or "").strip()
+        key = _normalize_person_name(name)
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        names.append(name)
+    return names
+
+
+def group_names_from_recent_customers(db: Session, *, limit: int = 30) -> list[str]:
+    """The richest recent customer list. Used when DoListGorooh has not answered yet."""
+    from app.models_db import TahesabOutbox
+
+    jobs = (
+        db.query(TahesabOutbox)
+        .filter(TahesabOutbox.method == "DoListMoshtari", TahesabOutbox.status == "done")
+        .order_by(TahesabOutbox.updated_at.desc())
+        .limit(limit)
+        .all()
+    )
+    best: list[str] = []
+    for job in jobs:
+        try:
+            data = json.loads(job.result_json or "null")
+        except json.JSONDecodeError:
+            continue
+        names = group_names_from_customer_payload(data)
+        if len(names) > len(best):
+            best = names
+    return best
+
+
+def ensure_roles_from_group_names(db: Session, names: list[str]) -> dict[str, list[str]]:
+    """Match app categories to this Tahesab group list.
+
+    A name that already exists keeps its commission, price labels, and limits.
+    A Tahesab group with no category is created. A category that is not in the
+    list is removed. Users who were on a removed category stay in the app
+    with no category, so the delete does not fail the role foreign key.
+    """
+    from app.models_db import CommissionTypeEnum, PriceCardCommission, Role, User, gen_uuid
+
+    roles = db.query(Role).all()
+    by_name: dict[str, Role] = {}
+    for role in roles:
+        by_name.setdefault(_normalize_person_name(role.name), role)
+
+    created: list[str] = []
+    existing: list[str] = []
+    wanted: set[str] = set()
+    for raw in names:
+        name = (raw or "").strip()
+        key = _normalize_person_name(name)
+        if not key or key in wanted:
+            continue
+        wanted.add(key)
+        if key in by_name:
+            existing.append(by_name[key].name)
+            continue
+        role = Role(
+            id=gen_uuid(),
+            name=name,
+            commission_type=CommissionTypeEnum.fixed,
+            commission_value=0,
+            price_label_mode="mesghal_and_gram18",
+        )
+        db.add(role)
+        by_name[key] = role
+        created.append(name)
+
+    removed: list[str] = []
+    if wanted:
+        keep = {id(by_name[key]) for key in wanted if key in by_name}
+        for role in roles:
+            if id(role) in keep:
+                continue
+            for user in db.query(User).filter(User.role_id == role.id).all():
+                user.role_id = None
+                db.add(user)
+            db.query(PriceCardCommission).filter(PriceCardCommission.role_id == role.id).delete(
+                synchronize_session=False
+            )
+            db.delete(role)
+            removed.append(role.name)
+    if created or removed:
+        db.commit()
+    return {"created": created, "existing": existing, "removed": removed}
+
+
 def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
     """Normalize DoListMoshtari into detail dicts (Code/Name/GID/Tel)."""
     if not payload:
@@ -911,6 +1018,7 @@ def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
 ABSHODE_SELLERS_REF = "abshode-sellers"
 MOSHTARI_LOOKUP_REF = "moshtari-lookup"
 MANDE_LOOKUP_REF = "mande-lookup"
+GOROOH_LIST_REF = "gorooh-list"
 
 
 def _first_row_text(row: dict[str, Any], *keys: str) -> str:
@@ -1885,6 +1993,8 @@ def call_method_direct(method: str, params: list[Any]) -> dict[str, Any] | None:
         )
         return None
 
+    if isinstance(data, list):
+        data = {"rows": [item for item in data if isinstance(item, dict)]}
     if not isinstance(data, dict):
         logger.error("[tahesab] %s unexpected payload type: %r", method, type(data))
         return None
@@ -2462,6 +2572,12 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
         apply_abshode_sellers_payload(db, result or {})
         return
 
+    if job.ref_type == GOROOH_LIST_REF or method == "dolistgorooh":
+        names = group_names_from_gorooh_payload(result or {})
+        if names:
+            ensure_roles_from_group_names(db, names)
+        return
+
     # Existence check for app registration. Also refresh that customer's group.
     if job.ref_type == MOSHTARI_LOOKUP_REF:
         apply_customer_groups(db, result or {})
@@ -2837,6 +2953,7 @@ def process_outbox_job(db: Session, job) -> str:
         and not payload_is_mande_success(data)
         and method_l != MANDE_METHOD
         and method_l != ASNAD_METHOD.lower()
+        and method_l != "dolistgorooh"
         and not parse_asnad_rows(data)
     ):
         job.last_error = f"unexpected response: {str(data)[:500]}"

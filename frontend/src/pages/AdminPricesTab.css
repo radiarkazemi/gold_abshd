@@ -173,6 +173,12 @@
   color: var(--pd-ink);
 }
 
+.price-desk button.price-desk__btn--groups {
+  white-space: normal;
+  width: 100%;
+  margin-bottom: 8px;
+}
+
 .price-desk button.price-desk__btn--gold {
   background: var(--pd-forest);
   color: #1a1508;
