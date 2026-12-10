@@ -53,11 +53,10 @@ def _normalize_ack_result(result: dict | list | None) -> dict:
     if isinstance(result, dict):
         return result
     if isinstance(result, list):
-        merged: dict = {}
-        for item in result:
-            if isinstance(item, dict):
-                merged.update(item)
-        return merged
+        items = [item for item in result if isinstance(item, dict)]
+        if len(items) == 1:
+            return items[0]
+        return {"rows": items}
     return {}
 
 
@@ -185,6 +184,11 @@ def bridge_ack(payload: AckIn, db: Session = Depends(get_db), _auth=Depends(_req
             job.result_json = json.dumps(result, ensure_ascii=False)
             job.last_error = None
             tahesab.apply_bridge_result(db, job, result)
+        elif (job.method or "") == "DoListGorooh" and not (err or "").strip():
+            # A JSON array has no ERROR field. The old script reports that as a
+            # blank failure and would retry it eight times. Stop after one.
+            job.last_error = "group list was not acknowledged"
+            job.status = "error"
         elif (job.method or "") == "DoDeleteSanad" and tahesab.sanad_missing_error(err):
             try:
                 params = json.loads(job.params_json or "[]")
@@ -702,6 +706,12 @@ while ($true) {{
           if (-not $err) {{ $err = [string]$parsed.Error }}
         }}
       }} catch {{}}
+    }}
+
+    # A JSON array has no ERROR property. Reading .ERROR on it is truthy and
+    # was failing DoListGorooh. Keep every row for the server.
+    if ($parsed -is [System.Array]) {{
+      $parsed = [pscustomobject]@{{ rows = @($parsed) }}
     }}
 
     $errText = ""

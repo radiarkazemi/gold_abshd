@@ -72,6 +72,7 @@ def test_agent_is_final_shop_and_waits_for_tahesab():
     assert '$TargetLabel -eq "TEST"' in script
     assert "Refusing duplicate customer code" in script
     assert "OK (no customer rows)" in script
+    assert "rows = @($parsed)" in script
 
 
 def test_db_guard_allows_test_blocks_main():
@@ -1022,6 +1023,67 @@ def _apply_one_group(code: int, group: str, old_role: str, existing_names: list[
         {"DoListMoshtari": [{"Code": code, "Name": "x", "GoroupName": group}]},
     )
     return updated, user.role_id, created
+
+
+def test_gorooh_rows_keep_every_group():
+    rows = tahesab.parse_gorooh_rows(
+        {
+            "rows": [
+                {"GID": 0, "Name": "اپليكيشن"},
+                {"GID": 2, "Name": "همکار ويترين دار"},
+                {"GID": 4, "Name": "آبشده فروش"},
+            ]
+        }
+    )
+    assert [row["name"] for row in rows] == ["اپليكيشن", "همکار ويترين دار", "آبشده فروش"]
+
+
+def test_ack_keeps_a_group_array():
+    from app.routers.tahesab_bridge import _normalize_ack_result
+
+    out = _normalize_ack_result(
+        [
+            {"GID": 1, "Name": "صندوق"},
+            {"GID": 4, "Name": "آبشده فروش"},
+        ]
+    )
+    assert [row["Name"] for row in out["rows"]] == ["صندوق", "آبشده فروش"]
+    assert _normalize_ack_result([{"OK": "12"}]) == {"OK": "12"}
+
+
+def test_tahesab_groups_create_missing_roles_and_keep_fees():
+    existing = SimpleNamespace(
+        name="همکار ویترین دار",
+        commission_value=10000,
+        price_label_mode="mesghal_and_gram18",
+    )
+    created = []
+
+    class FakeQuery:
+        def all(self):
+            return [existing]
+
+    class FakeDB:
+        def query(self, _model):
+            return FakeQuery()
+
+        def add(self, obj):
+            created.append(obj)
+
+        def commit(self):
+            return None
+
+    stats = tahesab.ensure_roles_from_group_names(
+        FakeDB(),
+        ["همکار ويترين دار", "آبشده فروش", "  "],
+    )
+    assert stats["created"] == ["آبشده فروش"]
+    assert stats["existing"] == ["همکار ویترین دار"]
+    assert existing.commission_value == 10000
+    assert existing.price_label_mode == "mesghal_and_gram18"
+    assert created[0].name == "آبشده فروش"
+    assert created[0].commission_value == 0
+    assert created[0].price_label_mode == "mesghal_and_gram18"
 
 
 def test_customer_list_matches_existing_categories_only():

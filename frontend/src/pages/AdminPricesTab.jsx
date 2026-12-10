@@ -7,6 +7,7 @@ import {
   setPriceCardOverride,
   setPriceCardManualPrice,
   setPriceCardRoleCommission,
+  refreshRolesFromTahesab,
 } from "../api";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import {
@@ -468,10 +469,12 @@ function ManualPriceEditor({ card, busy, onSave }) {
   );
 }
 
-function RoleCommissionEditor({ card, busy, onSave }) {
+function RoleCommissionEditor({ card, busy, onSave, onRefreshGroups }) {
   const rows = card.role_commissions || [];
   const [drafts, setDrafts] = useState({});
   const [savingRoleId, setSavingRoleId] = useState(null);
+  const [refreshingGroups, setRefreshingGroups] = useState(false);
+  const [groupNotice, setGroupNotice] = useState("");
   const dirtyRolesRef = useRef(new Set());
   const manualMode = !!card.use_manual_price || card.price_source === "manual";
   const isSpecialMirror =
@@ -518,13 +521,53 @@ function RoleCommissionEditor({ card, busy, onSave }) {
     });
   }, [rows, savingRoleId]);
 
+  async function refreshGroups() {
+    setGroupNotice("");
+    setRefreshingGroups(true);
+    try {
+      const result = await onRefreshGroups();
+      const made = (result?.created || []).length;
+      setGroupNotice(
+        made
+          ? `${made} گروه تازه از ته‌حساب ساخته شد. کارمزد گروه‌های قبلی دست نخورده است.`
+          : "گروه‌ها از ته‌حساب خوانده شد.",
+      );
+    } catch (e) {
+      setGroupNotice(e.message || "بازخوانی گروه‌ها ناموفق بود");
+    } finally {
+      setRefreshingGroups(false);
+    }
+  }
+
+  const refreshButton = (
+    <button
+      type="button"
+      className="price-desk__btn price-desk__btn--gold"
+      disabled={busy || refreshingGroups}
+      onClick={refreshGroups}
+    >
+      {refreshingGroups ? "در حال خواندن از ته‌حساب…" : "بازخوانی گروه‌ها از ته‌حساب"}
+    </button>
+  );
+
   if (!rows.length) {
-    return <p className="price-desk__sub">هنوز دسته‌بندی کاربری تعریف نشده.</p>;
+    return (
+      <div className="price-desk__panel">
+        {refreshButton}
+        <p className="price-desk__sub">هنوز گروهی از ته‌حساب نیامده.</p>
+        {groupNotice && <p className="price-desk__editor-note">{groupNotice}</p>}
+      </div>
+    );
   }
 
   return (
     <div className="price-desk__panel">
-      <h3>کمیسیون و دسترسی هر دسته‌بندی برای این کارت</h3>
+      <h3>کمیسیون و دسترسی هر گروه برای این کارت</h3>
+      {refreshButton}
+      {groupNotice && <p className="price-desk__editor-note">{groupNotice}</p>}
+      <p className="price-desk__editor-note">
+        گروه‌ها فقط از ته‌حساب ساخته می‌شوند. بازخوانی، کارمزد گروه‌هایی که از قبل هستند را عوض نمی‌کند.
+      </p>
       {isSpecialMirror ? (
         <p className="price-desk__editor-note">
           {card.goldbridge_item_id === SPECIAL_MOTAFEREGHE_ID
@@ -1007,6 +1050,24 @@ export default function AdminPricesTab() {
     } catch (e) {
       alert(e.message || "خطا در ذخیره قیمت دستی");
       reload({ force: true });
+    } finally {
+      busyIdRef.current = null;
+      setBusyId(null);
+    }
+  }
+
+  async function refreshGroupsFromTahesab() {
+    const cardId = drawerCardId ?? -1;
+    busyIdRef.current = cardId;
+    setBusyId(cardId);
+    try {
+      const result = await refreshRolesFromTahesab();
+      const data = await fetchAdminPriceCards();
+      setCards(syncMirroredCardQuotes(data));
+      fetchGenRef.current += 1;
+      const made = (result.created || []).length;
+      showToast(made ? `${made} گروه جدید از ته‌حساب ساخته شد` : "گروه‌های ته‌حساب خوانده شد");
+      return result;
     } finally {
       busyIdRef.current = null;
       setBusyId(null);
@@ -1569,6 +1630,7 @@ export default function AdminPricesTab() {
                   card={drawerCard}
                   busy={busyId === drawerCard.goldbridge_item_id}
                   onSave={(payload) => saveCommission(drawerCard, payload)}
+                  onRefreshGroups={refreshGroupsFromTahesab}
                 />
               )}
 

@@ -921,6 +921,19 @@ export async function fetchRoles() {
   return res.json();
 }
 
+export async function refreshRolesFromTahesab() {
+  const res = await fetch(`${API_BASE}/api/admin/roles/from-tahesab`, {
+    method: "POST",
+    headers: { ...adminAuthHeaders() },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const detail = err.detail;
+    throw new Error(typeof detail === "string" ? detail : "بازخوانی گروه‌ها از ته‌حساب ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function createRole(name, commissionType, commissionValue, extra = {}) {
   const res = await fetch(`${API_BASE}/api/admin/roles`, {
     method: "POST",

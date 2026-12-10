@@ -281,7 +281,7 @@ export default function AdminAddUserTab() {
           value={roleId}
           onChange={(e) => setRoleId(e.target.value)}
         >
-          {roles.length === 0 && <option value="">ابتدا یک دسته‌بندی بسازید</option>}
+          {roles.length === 0 && <option value="">اول گروه‌ها را از ته‌حساب بازخوانی کنید</option>}
           {roles.map((r) => (
             <option key={r.id} value={r.id}>
               {r.name}
