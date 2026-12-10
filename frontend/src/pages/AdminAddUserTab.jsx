@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchRoles, createUserAdmin, provisionTahesabCustomer } from "../api";
+import { fetchRoles, createUserAdmin, provisionTahesabCustomer, lookupTahesabCustomer } from "../api";
 import { copyText } from "../utils/clipboard";
 
 export default function AdminAddUserTab() {
@@ -15,6 +15,8 @@ export default function AdminAddUserTab() {
   const [tahesabCode, setTahesabCode] = useState("");
   const [tahesabNote, setTahesabNote] = useState("");
   const [provisioning, setProvisioning] = useState(false);
+  const [lookingUp, setLookingUp] = useState(false);
+  const [lookedUp, setLookedUp] = useState(false);
   const [openingGoldGrams, setOpeningGoldGrams] = useState("");
   const [openingGoldSide, setOpeningGoldSide] = useState("creditor");
   const [openingCashToman, setOpeningCashToman] = useState("");
@@ -88,6 +90,7 @@ export default function AdminAddUserTab() {
     setMaxDevices(1);
     setTahesabCode("");
     setTahesabNote("");
+    setLookedUp(false);
     setOpeningGoldGrams("");
     setOpeningGoldSide("creditor");
     setOpeningCashToman("");
@@ -125,6 +128,54 @@ export default function AdminAddUserTab() {
     );
   }
 
+  function amountField(value) {
+    const number = Number(value);
+    if (!Number.isFinite(number)) return "";
+    if (number === 0) return "0";
+    return String(number);
+  }
+
+  async function handleLookup() {
+    setError("");
+    setTahesabNote("");
+    if (!tahesabCode) {
+      setError("کد مشتری ته‌حساب را وارد کنید");
+      return;
+    }
+    setLookingUp(true);
+    try {
+      const found = await lookupTahesabCustomer(tahesabCode);
+      setFullName(found.full_name || "");
+      if (found.phone_number) setPhoneNumber(String(found.phone_number).replace(/[^\d]/g, ""));
+      if (found.national_id) setNationalId(String(found.national_id));
+      if (found.referrer) setReferrer(found.referrer);
+      if (found.role_id) {
+        setRoles((current) => {
+          if (current.some((role) => role.id === found.role_id)) return current;
+          if (!found.group_name) return current;
+          return [...current, { id: found.role_id, name: found.group_name }];
+        });
+        setRoleId(found.role_id);
+      }
+      if (found.has_balance) {
+        setOpeningGoldGrams(amountField(found.gold_grams));
+        setOpeningGoldSide(found.gold_side || "creditor");
+        setOpeningCashToman(amountField(found.cash_toman));
+        setOpeningCashSide(found.cash_side || "creditor");
+      }
+      setLookedUp(true);
+      const group = found.group_name ? `، گروه «${found.group_name}»` : "";
+      setTahesabNote(
+        `«${found.full_name || found.tahesab_code}»${group} از ته‌حساب آمد. فیلدهای خالی اپ را پر کنید و ثبت کاربر اپ را بزنید.`,
+      );
+    } catch (err) {
+      setLookedUp(false);
+      setError(err.message || "جستجو در ته‌حساب ناموفق بود");
+    } finally {
+      setLookingUp(false);
+    }
+  }
+
   async function handleProvision() {
     setError("");
     setTahesabNote("");
@@ -156,24 +207,37 @@ export default function AdminAddUserTab() {
   return (
     <form className="add-user-form" onSubmit={handleSubmit}>
       <p className="add-user-form__note">
-        هر کد فقط برای یک نفر است. اگر کد در ته‌حساب برای شخص دیگری باشد، ثبت نمی‌شود.
-        مشتری جدید را با کد آزاد بسازید. ثبت کاربر اپ فقط وقتی نام با همان کد در ته‌حساب یکی باشد.
-        گروه مشتری، مثل آبشده فروشان و بقیه گروه‌ها، از ته‌حساب روی دسته‌بندی به‌روز می‌شود.
+        کد مشتری را از ته‌حساب وارد کنید و جستجو را بزنید. اگر همان نفر باشد، نام، موبایل، کد ملی،
+        گروه و مانده در فرم می‌آید. بعد فیلدهایی که فقط برای اپ است را پر کنید و ثبت کاربر اپ را بزنید
+        تا کد ورود ساخته شود.
       </p>
 
-      <label className="field">
+      <div className="add-user-form__code">
         <span className="field__label">کد مشتری ته‌حساب</span>
-        <input
-          type="text"
-          className="field__input"
-          value={tahesabCode}
-          onChange={(e) => setTahesabCode(e.target.value.replace(/[^\d]/g, ""))}
-          placeholder="مثلاً 1500"
-          dir="ltr"
-          inputMode="numeric"
-          required
-        />
-      </label>
+        <div className="add-user-form__code-row">
+          <input
+            type="text"
+            className="field__input"
+            value={tahesabCode}
+            onChange={(e) => {
+              setTahesabCode(e.target.value.replace(/[^\d]/g, ""));
+              setLookedUp(false);
+            }}
+            placeholder="مثلاً 1500"
+            dir="ltr"
+            inputMode="numeric"
+            required
+          />
+          <button
+            type="button"
+            className="add-user-form__lookup"
+            disabled={lookingUp || !tahesabCode}
+            onClick={handleLookup}
+          >
+            {lookingUp ? "در حال جستجو…" : "جستجو"}
+          </button>
+        </div>
+      </div>
 
       <label className="field">
         <span className="field__label">نام و نام خانوادگی</span>
@@ -249,14 +313,16 @@ export default function AdminAddUserTab() {
         </label>
       </div>
 
-      <button
-        type="button"
-        className="modal-btn"
-        disabled={provisioning}
-        onClick={handleProvision}
-      >
-        {provisioning ? "در حال فرستادن به ته‌حساب…" : "ساخت این کد در ته‌حساب"}
-      </button>
+      {!lookedUp && (
+        <button
+          type="button"
+          className="modal-btn"
+          disabled={provisioning}
+          onClick={handleProvision}
+        >
+          {provisioning ? "در حال فرستادن به ته‌حساب…" : "ساخت این کد در ته‌حساب"}
+        </button>
+      )}
       {tahesabNote && <p className="add-user-form__note">{tahesabNote}</p>}
 
       <label className="field">

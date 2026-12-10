@@ -104,6 +104,25 @@ class AdminProvisionTahesabOut(BaseModel):
     message: str
 
 
+class AdminTahesabLookupIn(BaseModel):
+    tahesab_code: int
+
+
+class AdminTahesabLookupOut(BaseModel):
+    tahesab_code: int
+    full_name: str
+    phone_number: str = ""
+    national_id: str = ""
+    referrer: str = ""
+    group_name: str = ""
+    role_id: str | None = None
+    gold_grams: float = 0
+    gold_side: str = "creditor"
+    cash_toman: float = 0
+    cash_side: str = "creditor"
+    has_balance: bool = False
+
+
 class AdminUpdateUserIn(BaseModel):
     full_name: Optional[str] = None
     role_id: Optional[str] = None

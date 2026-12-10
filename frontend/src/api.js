@@ -964,6 +964,20 @@ export async function updateRoleCommission(roleId, commissionType, commissionVal
   return res.json();
 }
 
+export async function lookupTahesabCustomer(tahesabCode) {
+  const res = await fetch(`${API_BASE}/api/admin/users/tahesab/lookup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({ tahesab_code: Number(tahesabCode) }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const detail = err.detail;
+    throw new Error(typeof detail === "string" ? detail : "جستجو در ته‌حساب ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function provisionTahesabCustomer({
   tahesabCode,
   fullName,

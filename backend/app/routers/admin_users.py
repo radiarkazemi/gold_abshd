@@ -14,6 +14,7 @@ from app.schemas.admin import (
     UserSummaryOut, UserDetailOut, TransactionOut, BalanceAdjustIn, BlockUserIn,
     TradingBanUserIn, AdminCreateUserIn, AdminCreateUserOut, AdminUpdateUserIn,
     AdminProvisionTahesabIn, AdminProvisionTahesabOut,
+    AdminTahesabLookupIn, AdminTahesabLookupOut,
     TermsAcceptanceSummaryOut, TermsAcceptancesReportOut, BalanceTransactionUpdateIn,
 )
 from app.services.registration import create_user_with_key, delete_user
@@ -88,6 +89,53 @@ def _parse_tahesab_code(raw) -> int:
     return code
 
 
+async def _wait_outbox(db: Session, oid: str, timeout: float):
+    from app.models_db import TahesabOutbox
+
+    deadline = time_mod.monotonic() + timeout
+    while time_mod.monotonic() < deadline:
+        await asyncio.sleep(0.45)
+        db.expire_all()
+        job = db.query(TahesabOutbox).filter(TahesabOutbox.id == oid).first()
+        if job is None:
+            return None
+        if job.status in ("done", "error"):
+            return job
+    return None
+
+
+def _job_payload(job) -> dict | None:
+    if job is None or job.status != "done":
+        return None
+    try:
+        data = json.loads(job.result_json or "null")
+    except json.JSONDecodeError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+async def _lookup_mande(db: Session, code: int) -> dict | None:
+    """Current مانده for one code. None when Tahesab does not answer in time."""
+    if not tahesab.is_bridge_mode():
+        data = tahesab.call_method_direct(tahesab.MANDE_METHOD, [str(int(code))])
+        rows = tahesab.parse_mande_rows(data)
+        return next((row for row in rows if int(row["code"]) == int(code)), None)
+
+    oid = tahesab.enqueue_method(
+        db,
+        tahesab.MANDE_METHOD,
+        [str(int(code))],
+        ref_type=tahesab.MANDE_LOOKUP_REF,
+        ref_id=f"{code}-{uuid.uuid4().hex[:10]}",
+    )
+    if not oid:
+        return None
+    db.commit()
+    job = await _wait_outbox(db, oid, 12)
+    rows = tahesab.parse_mande_rows(_job_payload(job))
+    return next((row for row in rows if int(row["code"]) == int(code)), None)
+
+
 async def _lookup_tahesab_customer(db: Session, code: int) -> dict | None:
     """The Tahesab card for this code, or None when that code is free.
 
@@ -103,8 +151,6 @@ async def _lookup_tahesab_customer(db: Session, code: int) -> dict | None:
         data = tahesab.call_method_direct("DoListMoshtari", [int(code)])
         return tahesab.moshtari_identity(data, code)
 
-    from app.models_db import TahesabOutbox
-
     oid = tahesab.enqueue_method(
         db,
         "DoListMoshtari",
@@ -115,29 +161,18 @@ async def _lookup_tahesab_customer(db: Session, code: int) -> dict | None:
     if not oid:
         raise HTTPException(status_code=503, detail="صف بررسی کد ته‌حساب ساخته نشد")
     db.commit()
-
-    deadline = time_mod.monotonic() + 22
-    while time_mod.monotonic() < deadline:
-        await asyncio.sleep(0.45)
-        db.expire_all()
-        job = db.query(TahesabOutbox).filter(TahesabOutbox.id == oid).first()
-        if job is None:
-            break
-        if job.status == "done":
-            try:
-                data = json.loads(job.result_json or "null")
-            except json.JSONDecodeError:
-                data = None
-            return tahesab.moshtari_identity(data, code)
-        if job.status == "error":
-            raise HTTPException(
-                status_code=503,
-                detail="ته‌حساب به جستجوی این کد جواب نداد. پنجره پل باید باز باشد.",
-            )
-    raise HTTPException(
-        status_code=503,
-        detail="پل ته‌حساب در این مدت جواب نداد. پنجره مشکی CMD را باز نگه دارید و دوباره ثبت کنید.",
-    )
+    job = await _wait_outbox(db, oid, 22)
+    if job is None:
+        raise HTTPException(
+            status_code=503,
+            detail="پل ته‌حساب در این مدت جواب نداد. پنجره مشکی CMD را باز نگه دارید و دوباره ثبت کنید.",
+        )
+    if job.status == "error":
+        raise HTTPException(
+            status_code=503,
+            detail="ته‌حساب به جستجوی این کد جواب نداد. پنجره پل باید باز باشد.",
+        )
+    return tahesab.moshtari_identity(_job_payload(job), code)
 
 
 def _app_user_holding_code(db: Session, code: int):
@@ -147,6 +182,56 @@ def _app_user_holding_code(db: Session, code: int):
         db.query(User)
         .filter(or_(User.tahesab_moshtari_id == int(code), User.user_code == str(code)))
         .first()
+    )
+
+
+@router.post("/tahesab/lookup", response_model=AdminTahesabLookupOut)
+async def lookup_tahesab_customer(
+    payload: AdminTahesabLookupIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("add-user")),
+):
+    """Read one Tahesab customer into the new-user form. Does not create an app user."""
+    code = _parse_tahesab_code(payload.tahesab_code)
+    holder = _app_user_holding_code(db, code)
+    if holder:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"کد {code} روی کاربر «{holder.full_name or holder.user_code}» است. "
+                "دو نفر نمی‌توانند یک کد داشته باشند."
+            ),
+        )
+    identity = await _lookup_tahesab_customer(db, code)
+    if not identity:
+        raise HTTPException(
+            status_code=404,
+            detail="این کد در ته‌حساب پیدا نشد. اول مشتری را در ته‌حساب بسازید، بعد جستجو کنید.",
+        )
+    role = tahesab._role_for_tahesab_group(db, identity.get("group_name") or "")
+    mande = await _lookup_mande(db, code)
+    gold = cash = 0.0
+    gold_side = cash_side = "creditor"
+    has_balance = False
+    if mande:
+        has_balance = True
+        gold, gold_side = tahesab.signed_balance_parts(float(mande.get("vazni") or 0))
+        cash, cash_side = tahesab.signed_balance_parts(
+            tahesab._unscale_amount(float(mande.get("mali") or 0))
+        )
+    return AdminTahesabLookupOut(
+        tahesab_code=code,
+        full_name=(identity.get("name") or "").strip(),
+        phone_number=identity.get("tel") or "",
+        national_id=identity.get("national_id") or "",
+        referrer=identity.get("referrer") or "",
+        group_name=(identity.get("group_name") or "").strip(),
+        role_id=getattr(role, "id", None),
+        gold_grams=gold,
+        gold_side=gold_side,
+        cash_toman=cash,
+        cash_side=cash_side,
+        has_balance=has_balance,
     )
 
 
