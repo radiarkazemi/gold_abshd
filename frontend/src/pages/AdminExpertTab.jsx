@@ -337,7 +337,7 @@ export default function AdminExpertTab({ refreshSignal }) {
       const result = await syncTehranDealersFromTahesab();
       reload();
       const n = result?.total ?? (result?.dealers || []).length;
-      const group = result?.group || desk?.abshode_sellers_group || "آبشده فروشان";
+      const group = result?.group || desk?.abshode_sellers_group || "آبشده فروش";
       if (!result?.ok && result?.reason === "tahesab_disabled") {
         alert("ته‌حساب فعال نیست — لیست از کش محلی خوانده می‌شود");
       } else if (result?.pending_refresh || result?.reason === "queued" || result?.reason === "already_queued") {
@@ -523,7 +523,7 @@ export default function AdminExpertTab({ refreshSignal }) {
   const coverSideLabel =
     suggestedCover?.side === "buy_from_dealer" ? "خرید از آبشده تهران" : "فروش به آبشده تهران";
 
-  const groupName = desk.abshode_sellers_group || "آبشده فروشان";
+  const groupName = desk.abshode_sellers_group || "آبشده فروش";
   const balanceOk = totals.net_direction === "balanced" || Math.abs(Number(totals.net_weight) || 0) < 1e-6;
 
   return (

@@ -189,9 +189,9 @@ class Settings:
     # App amounts are Toman; Tahesab usually expects Rial → multiply by 10.
     TAHESAB_AMOUNT_SCALE: float = float(os.getenv("GOLDAPP_TAHESAB_AMOUNT_SCALE", "10"))
     TAHESAB_DEFAULT_GROUP: str = os.getenv("GOLDAPP_TAHESAB_DEFAULT_GROUP", "اپلیکیشن")
-    # Tahesab group that holds آبشده‌فروش‌های تهران (فرشاد گلد، منیری، …).
+    # Tahesab customer group for the expert-desk آبشده‌فروش list.
     TAHESAB_ABSHODE_SELLERS_GROUP: str = os.getenv(
-        "GOLDAPP_TAHESAB_ABSHODE_SELLERS_GROUP", "آبشده فروشان"
+        "GOLDAPP_TAHESAB_ABSHODE_SELLERS_GROUP", "آبشده فروش"
     )
     # Soft-refresh interval for the expert-desk dealer list from that group.
     TAHESAB_ABSHODE_SELLERS_STALE_SECONDS: float = float(

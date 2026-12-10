@@ -940,14 +940,11 @@ def signed_balance_parts(value: float) -> tuple[float, str]:
 
 
 def _group_name_matches(row_group: str, target: str) -> bool:
-    if not target:
+    """Same group name after Persian folding. «آبشده فروش» is not «آبشده فروشان»."""
+    wanted = _normalize_person_name(target).replace(" ", "")
+    if not wanted:
         return False
-    g = (row_group or "").strip()
-    if not g:
-        return False
-    if g == target:
-        return True
-    return target in g or g in target or g.replace(" ", "") == target.replace(" ", "")
+    return _normalize_person_name(row_group).replace(" ", "") == wanted
 
 
 def list_gorooh_direct() -> list[dict[str, Any]]:
@@ -964,11 +961,7 @@ def find_gorooh_gid(group_name: str | None = None) -> int | None:
         return None
     groups = list_gorooh_direct()
     for g in groups:
-        if g["name"] == target:
-            return int(g["gid"])
-    compact = target.replace(" ", "")
-    for g in groups:
-        if g["name"].replace(" ", "") == compact or target in g["name"] or g["name"] in target:
+        if _group_name_matches(g["name"], target):
             return int(g["gid"])
     return None
 
@@ -1119,7 +1112,9 @@ def upsert_abshode_sellers(db: Session, sellers: list[dict[str, Any]]) -> dict[s
             .first()
         )
         if not row:
-            row = db.query(TehranDealer).filter(TehranDealer.name == name).first()
+            same_name = db.query(TehranDealer).filter(TehranDealer.name == name).first()
+            if same_name is not None and same_name.tahesab_moshtari_id in (None, code):
+                row = same_name
         if row:
             row.name = name
             if tel:
@@ -1278,7 +1273,36 @@ def apply_customer_groups(db: Session, payload: Any) -> int:
 def apply_abshode_sellers_payload(db: Session, payload: Any) -> dict[str, Any]:
     """Apply a bridged DoListMoshtari ack into tehran_dealers and app categories."""
     roles_updated = apply_customer_groups(db, payload)
+    listed = parse_moshtari_detail_rows(payload)
     sellers = sellers_from_moshtari_payload(payload)
+    if listed and not sellers:
+        # The book answered, and this group has nobody. Drop dealers from other groups.
+        deactivated = 0
+        from app.models_db import TehranDealer
+
+        linked = (
+            db.query(TehranDealer)
+            .filter(TehranDealer.tahesab_moshtari_id.isnot(None), TehranDealer.is_active == True)  # noqa: E712
+            .all()
+        )
+        for row in linked:
+            row.is_active = False
+            row.tahesab_synced_at = datetime.utcnow()
+            db.add(row)
+            deactivated += 1
+        deactivated += deactivate_manual_abshode_sellers(db, commit=False)
+        if deactivated:
+            db.commit()
+        return {
+            "ok": True,
+            "reason": "no_members",
+            "created": 0,
+            "updated": 0,
+            "deactivated": deactivated,
+            "total": 0,
+            "roles_updated": roles_updated,
+            "group": settings.TAHESAB_ABSHODE_SELLERS_GROUP,
+        }
     if not sellers:
         logger.warning(
             "[tahesab] abshode-sellers ack had 0 rows matching %r",

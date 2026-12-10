@@ -13,7 +13,7 @@ Buy/sell cards (گرم۱۸) show PENDING (waiting) orders only.
   - Yesterday's accepted weight does NOT carry into today's مانده after
     Tehran midnight (use گزارش روزهای قبل for prior days).
 
-Tehran dealers are loaded from Tahesab group «آبشده فروشان». Applying a
+Tehran dealers are loaded from Tahesab group «آبشده فروش». Applying a
 پوشش / همپوشانی also queues a gold sanad on that dealer's Tahesab card.
 """
 import logging
@@ -63,7 +63,7 @@ def list_dealers(
 def create_dealer(db: Session, name: str, phone: str | None, notes: str | None, sort_order: int = 0) -> TehranDealer:
     raise HTTPException(
         status_code=400,
-        detail="افزودن دستی غیرفعال است — آبشده‌فروش فقط از گروه ته‌حساب «آبشده فروشان» می‌آید",
+        detail="افزودن دستی غیرفعال است — آبشده‌فروش فقط از گروه ته‌حساب «آبشده فروش» می‌آید",
     )
 
 
@@ -366,7 +366,7 @@ def get_desk(db: Session) -> dict:
         "session_day": datetime.now(TEHRAN_TZ).date().isoformat(),
         "dealers_sync": dealers_sync,
         "abshode_sellers_group": getattr(
-            tahesab.settings, "TAHESAB_ABSHODE_SELLERS_GROUP", "آبشده فروشان"
+            tahesab.settings, "TAHESAB_ABSHODE_SELLERS_GROUP", "آبشده فروش"
         ),
     }
 
@@ -388,7 +388,7 @@ def create_hedge(
     if getattr(dealer, "tahesab_moshtari_id", None) is None:
         raise HTTPException(
             status_code=400,
-            detail="این آبشده‌فروش از ته‌حساب نیست — فقط اعضای گروه «آبشده فروشان» مجازند",
+            detail="این آبشده‌فروش از ته‌حساب نیست — فقط اعضای گروه «آبشده فروش» مجازند",
         )
 
     if price_mesghal17 is None or float(price_mesghal17) <= 0:
