@@ -881,13 +881,28 @@ def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
             or row.get("group_name")
             or ""
         ).strip()
+        tel = _first_row_text(row, "Tel", "tel", "Mobile", "mobile", "Phone", "phone", "TelMobile")
+        national_id = _digits(
+            _first_row_text(
+                row,
+                "CodeMeli",
+                "code_meli",
+                "Code_Meli",
+                "CodeMelli",
+                "MeliCode",
+                "NationalCode",
+                "ShenaseMeli",
+            )
+        )
         out.append(
             {
                 "code": code,
                 "name": str(row.get("Name") or row.get("name") or "").strip(),
                 "gid": gid,
                 "group_name": group_name,
-                "tel": str(row.get("Tel") or row.get("tel") or "").strip(),
+                "tel": _normalize_phone(tel),
+                "national_id": national_id,
+                "referrer": _first_row_text(row, "Moaref", "moaref", "Referrer"),
             }
         )
     return out
@@ -895,6 +910,33 @@ def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
 
 ABSHODE_SELLERS_REF = "abshode-sellers"
 MOSHTARI_LOOKUP_REF = "moshtari-lookup"
+MANDE_LOOKUP_REF = "mande-lookup"
+
+
+def _first_row_text(row: dict[str, Any], *keys: str) -> str:
+    for key in keys:
+        val = row.get(key)
+        if val is None:
+            continue
+        text = str(val).strip()
+        if text and text.lower() not in {"null", "none"}:
+            return text
+    return ""
+
+
+def _normalize_phone(raw: str | None) -> str:
+    digits = _digits(raw or "")
+    if len(digits) == 10 and digits.startswith("9"):
+        return "0" + digits
+    return digits
+
+
+def signed_balance_parts(value: float) -> tuple[float, str]:
+    """Absolute amount plus بستانکار/بدهکار. Positive is بستانکار."""
+    number = float(value or 0)
+    if number < 0:
+        return abs(number), "debtor"
+    return abs(number), "creditor"
 
 
 def _group_name_matches(row_group: str, target: str) -> bool:
@@ -2375,6 +2417,8 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
     from app.models_db import ExpertHedge, Order, User
 
     method = (getattr(job, "method", None) or "").lower()
+    if job.ref_type == MANDE_LOOKUP_REF:
+        return
     if method == MANDE_METHOD or job.ref_type in ("mande", "mande-day"):
         apply_mande_rows(db, parse_mande_rows(result or {}))
         return

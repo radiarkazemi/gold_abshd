@@ -86,6 +86,28 @@ def test_db_guard_allows_test_blocks_main():
     assert ok is False
 
 
+def test_lookup_card_keeps_phone_national_id_and_balance_side():
+    rows = tahesab.parse_moshtari_detail_rows(
+        {
+            "DoListMoshtari": [
+                {
+                    "Code": 1032,
+                    "Name": "پوشش از تهران",
+                    "Tel": "9120001122",
+                    "CodeMeli": "0012345678",
+                    "Moaref": "احمد",
+                    "GoroupName": "آبشده فروشان",
+                }
+            ]
+        }
+    )
+    assert rows[0]["tel"] == "09120001122"
+    assert rows[0]["national_id"] == "0012345678"
+    assert rows[0]["referrer"] == "احمد"
+    assert tahesab.signed_balance_parts(1.25) == (1.25, "creditor")
+    assert tahesab.signed_balance_parts(-3) == (3, "debtor")
+
+
 def test_payload_has_moshtari_code():
     assert tahesab.payload_has_moshtari_code(
         {"DoListMoshtari": [{"Code": 1500, "Name": "ali"}]},

@@ -832,6 +832,40 @@
   gap: 10px;
 }
 
+.add-user-form__code {
+  margin-bottom: 14px;
+}
+
+.add-user-form__code-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.add-user-form__code-row .field__input {
+  flex: 1;
+  min-width: 0;
+}
+
+.add-user-form__lookup {
+  flex: 0 0 auto;
+  min-height: 46px;
+  padding: 0 16px;
+  border: 1px solid var(--gold-dim);
+  border-radius: var(--radius-sm);
+  background: var(--gold-dim);
+  color: #1a1508;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.add-user-form__lookup:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
 .add-user-result {
   text-align: center;
   padding: 10px 0;
