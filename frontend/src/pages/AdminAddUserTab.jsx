@@ -147,11 +147,6 @@ export default function AdminAddUserTab() {
       if (found.national_id) setNationalId(String(found.national_id));
       if (found.referrer) setReferrer(found.referrer);
       if (found.role_id) {
-        setRoles((current) => {
-          if (current.some((role) => role.id === found.role_id)) return current;
-          if (!found.group_name) return current;
-          return [...current, { id: found.role_id, name: found.group_name }];
-        });
         setRoleId(found.role_id);
       }
       if (found.has_balance) {

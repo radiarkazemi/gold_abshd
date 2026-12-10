@@ -7,28 +7,44 @@
 const APP_BUILD = "dev";
 const BUILD_CACHE = "ghasrtala-build";
 
+function clientAppKind(client) {
+  try {
+    return (client.url || "").includes("/admin") ? "admin" : "client";
+  } catch {
+    return "client";
+  }
+}
+
 async function announceAppUpdate() {
   const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+  let sawClient = false;
+  let sawAdmin = false;
   for (const client of clients) {
+    const app = clientAppKind(client);
+    if (app === "admin") sawAdmin = true;
+    else sawClient = true;
     try {
-      client.postMessage({ type: "APP_UPDATE_AVAILABLE", build: APP_BUILD });
+      client.postMessage({ type: "APP_UPDATE_AVAILABLE", build: APP_BUILD, app });
     } catch {
       /* ignore */
     }
   }
   const stamp = Date.now();
-  const notices = [
-    {
+  const notices = [];
+  if (sawClient) {
+    notices.push({
       title: "نسخه جدید اپ مشتری",
       tag: "app-update-client",
-      url: `/?_upd=${stamp}`,
-    },
-    {
+      url: `/index.html?_upd=${stamp}`,
+    });
+  }
+  if (sawAdmin) {
+    notices.push({
       title: "نسخه جدید پنل مدیریت",
       tag: "app-update-admin",
-      url: `/admin-hs-panel/?_upd=${stamp}`,
-    },
-  ];
+      url: `/admin.html?_upd=${stamp}`,
+    });
+  }
   for (const notice of notices) {
     try {
       await self.registration.showNotification(notice.title, {
@@ -73,8 +89,11 @@ self.addEventListener("activate", (event) => {
 // real installable web app. Pass through the network; do not cache.
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
+  const navigate = event.request.mode === "navigate";
   event.respondWith(
-    fetch(event.request).catch(() => new Response("", { status: 504, statusText: "offline" }))
+    fetch(event.request, navigate ? { cache: "reload" } : undefined).catch(
+      () => new Response("", { status: 504, statusText: "offline" })
+    )
   );
 });
 
@@ -167,6 +186,10 @@ function showAdminNotification(title, options) {
 
 self.addEventListener("message", (event) => {
   const data = event.data || {};
+  if (data.type === "SKIP_WAITING") {
+    self.skipWaiting();
+    return;
+  }
   if (data.type === "SHOW_NOTIFICATION") {
     event.waitUntil(showAdminNotification(data.title, data.options));
   }
@@ -271,10 +294,12 @@ self.addEventListener("notificationclick", (event) => {
     event.waitUntil((async () => {
       const dest = new URL(raw, self.location.origin);
       dest.searchParams.set("_upd", String(Date.now()));
+      const wanted = dest.pathname.includes("admin") ? "admin" : "client";
       const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       for (const client of all) {
+        if (clientAppKind(client) !== wanted) continue;
         try {
-          client.postMessage({ type: "APPLY_APP_UPDATE", url: dest.href });
+          client.postMessage({ type: "APPLY_APP_UPDATE", url: dest.href, app: wanted });
         } catch {
           /* ignore */
         }

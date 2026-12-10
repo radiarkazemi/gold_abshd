@@ -1202,26 +1202,30 @@ def deactivate_manual_abshode_sellers(db: Session, *, commit: bool = True) -> in
     return len(rows)
 
 
+def _is_default_tahesab_group(group_name: str | None) -> bool:
+    """The bookkeeping bucket «اپلیکیشن» is not an app category."""
+    name = _normalize_person_name(group_name)
+    default = _normalize_person_name(settings.TAHESAB_DEFAULT_GROUP)
+    return bool(name) and name == default
+
+
 def _role_for_tahesab_group(db: Session, group_name: str):
-    """Find or create the app category that matches a Tahesab customer group."""
-    from app.models_db import CommissionTypeEnum, Role, gen_uuid
+    """Match an existing app category. Never create one and never edit its fees.
+
+    Creating «اپلیکیشن» gave that category empty commission and the default
+    price labels, then the customer list moved همکار ویترین‌دار and خانگی
+    users onto it.
+    """
+    from app.models_db import Role
 
     name = (group_name or "").strip()
-    if not name:
+    if not name or _is_default_tahesab_group(name):
         return None
     wanted = _normalize_person_name(name)
     for role in db.query(Role).all():
         if _normalize_person_name(role.name) == wanted:
             return role
-    role = Role(
-        id=gen_uuid(),
-        name=name,
-        commission_type=CommissionTypeEnum.fixed,
-        commission_value=0,
-    )
-    db.add(role)
-    db.flush()
-    return role
+    return None
 
 
 def assign_user_tahesab_group(db: Session, user, group_name: str | None) -> bool:

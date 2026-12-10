@@ -6,6 +6,19 @@ import { APP_BUILD_V, BRAND_V } from "./brandAssets.js";
 import { applyAdminPwaManifest, isAdminPanelPath, ADMIN_PANEL_SCOPE } from "./utils/adminManifest.js";
 
 import { signalAppUpdateAvailable, applyAppUpdateNow, APPLIED_UPDATE_KEY } from "./components/UpdatePrompt.jsx";
+import { appKindFromPath, settleAppEntryUrl } from "./utils/appUpdate.js";
+
+// The update tap opens /index.html or /admin.html so iOS loads a fresh document.
+// Settle that back onto the real route before the router and the admin manifest read it.
+if (typeof window !== "undefined") {
+  try {
+    const settled = settleAppEntryUrl(window.location.href);
+    const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (settled !== here) window.history.replaceState({}, "", settled);
+  } catch {
+    /* ignore */
+  }
+}
 
 // Admin PWA: swap manifest/title before React mounts (Safari reads head early).
 // Keep a trailing slash so the URL stays inside scope /admin-hs-panel/.
@@ -21,19 +34,6 @@ if (typeof window !== "undefined") {
     } catch {
       /* ignore */
     }
-  }
-}
-
-// Strip one-shot cache-bust query from soft-update navigations.
-if (typeof window !== "undefined") {
-  try {
-    const url = new URL(window.location.href);
-    if (url.searchParams.has("_upd")) {
-      url.searchParams.delete("_upd");
-      window.history.replaceState({}, "", url.pathname + url.search + url.hash);
-    }
-  } catch {
-    /* ignore */
   }
 }
 
@@ -99,17 +99,11 @@ if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     });
     navigator.serviceWorker.addEventListener("message", (event) => {
       if (event.data?.type === "APP_UPDATE_AVAILABLE") {
-        signalAppUpdateAvailable(event.data.build);
+        signalAppUpdateAvailable(event.data.build, event.data.app);
       }
       if (event.data?.type === "APPLY_APP_UPDATE") {
-        try {
-          const url = new URL(event.data.url || window.location.href);
-          const here = window.location.pathname.includes("/admin");
-          const there = url.pathname.includes("/admin");
-          if (here !== there) return;
-        } catch {
-          /* reload this app anyway */
-        }
+        const mine = appKindFromPath(window.location.pathname);
+        if (event.data.app && event.data.app !== mine) return;
         applyAppUpdateNow(event.data.build);
       }
     });

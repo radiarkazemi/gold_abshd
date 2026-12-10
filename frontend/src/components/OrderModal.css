@@ -161,6 +161,13 @@
   border-color: var(--gold-dim);
 }
 
+@media (max-width: 899px) {
+  .field__input,
+  .field__textarea {
+    font-size: 16px;
+  }
+}
+
 .field__hint {
   display: block;
   font-size: 11px;
