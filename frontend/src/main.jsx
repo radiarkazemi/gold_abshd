@@ -5,7 +5,7 @@ import App from "./App.jsx";
 import { APP_BUILD_V, BRAND_V } from "./brandAssets.js";
 import { applyAdminPwaManifest, isAdminPanelPath, ADMIN_PANEL_SCOPE } from "./utils/adminManifest.js";
 
-import { signalAppUpdateAvailable, applyAppUpdateNow, APPLIED_UPDATE_KEY } from "./components/UpdatePrompt.jsx";
+import { signalAppUpdateAvailable, applyAppUpdateNow } from "./components/UpdatePrompt.jsx";
 import { appKindFromPath, settleAppEntryUrl } from "./utils/appUpdate.js";
 
 // The update tap opens /index.html or /admin.html so iOS loads a fresh document.
@@ -78,25 +78,7 @@ if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
     const ping = () => reg.update().catch(() => {});
     ping();
     setInterval(ping, 20 * 1000);
-    const offer = () => {
-      if (!navigator.serviceWorker.controller) return;
-      if (reg.waiting || reg.installing) signalAppUpdateAvailable();
-    };
-    if (reg.waiting) offer();
-    reg.addEventListener("updatefound", () => {
-      const installing = reg.installing;
-      if (!installing) return;
-      const onState = () => {
-        if (
-          (installing.state === "installed" || installing.state === "activated")
-          && navigator.serviceWorker.controller
-        ) {
-          signalAppUpdateAvailable();
-        }
-      };
-      onState();
-      installing.addEventListener("statechange", onState);
-    });
+    reg.waiting?.postMessage({ type: "SKIP_WAITING" });
     navigator.serviceWorker.addEventListener("message", (event) => {
       if (event.data?.type === "APP_UPDATE_AVAILABLE") {
         signalAppUpdateAvailable(event.data.build, event.data.app);
@@ -124,11 +106,7 @@ if (typeof window !== "undefined") {
       const remote = data?.build;
       if (!remote) return;
       if (remote === knownBuild) {
-        try {
-          sessionStorage.removeItem(APPLIED_UPDATE_KEY);
-        } catch {
-          /* ignore */
-        }
+        signalAppUpdateAvailable(remote);
         return;
       }
       signalAppUpdateAvailable(remote);

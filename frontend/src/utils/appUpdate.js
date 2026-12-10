@@ -19,6 +19,28 @@ export function appUpdateDocumentUrl(href, now = Date.now()) {
   return url.toString();
 }
 
+const UPDATE_NOTICE_TAGS = ["app-update-client", "app-update-admin"];
+
+/** Close the system update cards for both apps. */
+export function dismissUpdateNotices() {
+  if (typeof navigator === "undefined" || !navigator.serviceWorker) return;
+  const close = (reg) => {
+    if (!reg?.getNotifications) return;
+    reg.getNotifications().then((notes) => {
+      for (const note of notes) {
+        if (UPDATE_NOTICE_TAGS.includes(note.tag)) note.close();
+      }
+    }).catch(() => {});
+  };
+  navigator.serviceWorker.getRegistration?.().then(close).catch(() => {});
+  try {
+    navigator.serviceWorker.controller?.postMessage({ type: "DISMISS_APP_UPDATE" });
+    navigator.serviceWorker.controller?.postMessage({ type: "SKIP_WAITING" });
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Pretty route after the cache-bust document has loaded. */
 export function settleAppEntryUrl(href) {
   const url = new URL(href, "https://ghasrtala.ir");
