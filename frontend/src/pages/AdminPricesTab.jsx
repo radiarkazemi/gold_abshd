@@ -527,11 +527,11 @@ function RoleCommissionEditor({ card, busy, onSave, onRefreshGroups }) {
     try {
       const result = await onRefreshGroups();
       const made = (result?.created || []).length;
-      setGroupNotice(
-        made
-          ? `${made} گروه تازه از ته‌حساب ساخته شد. کارمزد گروه‌های قبلی دست نخورده است.`
-          : "گروه‌ها از ته‌حساب خوانده شد.",
-      );
+      const gone = (result?.removed || []).length;
+      const parts = ["گروه‌ها از ته‌حساب خوانده شد."];
+      if (made) parts.push(`${made} گروه تازه ساخته شد.`);
+      if (gone) parts.push(`${gone} گروهی که در ته‌حساب نبود حذف شد.`);
+      setGroupNotice(parts.join(" "));
     } catch (e) {
       setGroupNotice(e.message || "بازخوانی گروه‌ها ناموفق بود");
     } finally {
@@ -566,7 +566,7 @@ function RoleCommissionEditor({ card, busy, onSave, onRefreshGroups }) {
       {refreshButton}
       {groupNotice && <p className="price-desk__editor-note">{groupNotice}</p>}
       <p className="price-desk__editor-note">
-        گروه‌ها فقط از ته‌حساب ساخته می‌شوند. بازخوانی، کارمزد گروه‌هایی که از قبل هستند را عوض نمی‌کند.
+        گروه‌ها فقط از ته‌حساب می‌آیند. بازخوانی، کارمزد گروه‌های باقی‌مانده را عوض نمی‌کند و گروهی که در ته‌حساب نیست را برمی‌دارد.
       </p>
       {isSpecialMirror ? (
         <p className="price-desk__editor-note">

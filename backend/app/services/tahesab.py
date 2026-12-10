@@ -886,12 +886,14 @@ def group_names_from_recent_customers(db: Session, *, limit: int = 30) -> list[s
 
 
 def ensure_roles_from_group_names(db: Session, names: list[str]) -> dict[str, list[str]]:
-    """Create an app category for each Tahesab group that does not exist yet.
+    """Match app categories to this Tahesab group list.
 
-    An existing category is left untouched: commission, price labels, and
-    order limits stay as the admin set them. Nobody is moved between categories.
+    A name that already exists keeps its commission, price labels, and limits.
+    A Tahesab group with no category is created. A category that is not in the
+    list is removed. Users who were on a removed category stay in the app
+    with no category, so the delete does not fail the role foreign key.
     """
-    from app.models_db import CommissionTypeEnum, Role, gen_uuid
+    from app.models_db import CommissionTypeEnum, PriceCardCommission, Role, User, gen_uuid
 
     roles = db.query(Role).all()
     by_name: dict[str, Role] = {}
@@ -900,11 +902,13 @@ def ensure_roles_from_group_names(db: Session, names: list[str]) -> dict[str, li
 
     created: list[str] = []
     existing: list[str] = []
+    wanted: set[str] = set()
     for raw in names:
         name = (raw or "").strip()
         key = _normalize_person_name(name)
-        if not key:
+        if not key or key in wanted:
             continue
+        wanted.add(key)
         if key in by_name:
             existing.append(by_name[key].name)
             continue
@@ -918,9 +922,24 @@ def ensure_roles_from_group_names(db: Session, names: list[str]) -> dict[str, li
         db.add(role)
         by_name[key] = role
         created.append(name)
-    if created:
+
+    removed: list[str] = []
+    if wanted:
+        keep = {id(by_name[key]) for key in wanted if key in by_name}
+        for role in roles:
+            if id(role) in keep:
+                continue
+            for user in db.query(User).filter(User.role_id == role.id).all():
+                user.role_id = None
+                db.add(user)
+            db.query(PriceCardCommission).filter(PriceCardCommission.role_id == role.id).delete(
+                synchronize_session=False
+            )
+            db.delete(role)
+            removed.append(role.name)
+    if created or removed:
         db.commit()
-    return {"created": created, "existing": existing}
+    return {"created": created, "existing": existing, "removed": removed}
 
 
 def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:

@@ -1084,6 +1084,62 @@ def test_tahesab_groups_create_missing_roles_and_keep_fees():
     assert created[0].name == "آبشده فروش"
     assert created[0].commission_value == 0
     assert created[0].price_label_mode == "mesghal_and_gram18"
+    assert stats["removed"] == []
+
+
+def test_refresh_removes_categories_missing_from_tahesab():
+    kept = SimpleNamespace(
+        id="keep",
+        name="همکار ویترین دار",
+        commission_value=10000,
+        price_label_mode="gram18_only",
+    )
+    stale = SimpleNamespace(id="stale", name="خانگی ویژه", commission_value=130000)
+    member = SimpleNamespace(role_id="stale")
+    deleted_roles = []
+    deleted_fees = []
+
+    class FakeQuery:
+        def __init__(self, model):
+            self.model = getattr(model, "__name__", "")
+
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            if self.model == "Role":
+                return [kept, stale]
+            if self.model == "User":
+                return [member]
+            return []
+
+        def delete(self, **_kwargs):
+            if self.model == "PriceCardCommission":
+                deleted_fees.append(self.model)
+            return 1
+
+    class FakeDB:
+        def query(self, model):
+            return FakeQuery(model)
+
+        def add(self, _obj):
+            return None
+
+        def delete(self, obj):
+            deleted_roles.append(obj.name)
+
+        def commit(self):
+            return None
+
+    stats = tahesab.ensure_roles_from_group_names(FakeDB(), ["همکار ويترين دار"])
+    assert stats["existing"] == ["همکار ویترین دار"]
+    assert stats["removed"] == ["خانگی ویژه"]
+    assert stats["created"] == []
+    assert kept.commission_value == 10000
+    assert kept.price_label_mode == "gram18_only"
+    assert member.role_id is None
+    assert deleted_roles == ["خانگی ویژه"]
+    assert deleted_fees == ["PriceCardCommission"]
 
 
 def test_customer_list_matches_existing_categories_only():

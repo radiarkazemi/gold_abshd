@@ -18,6 +18,7 @@ router = APIRouter(prefix="/api/admin/roles", tags=["admin-roles"])
 class RolesFromTahesabOut(BaseModel):
     created: list[str]
     existing: list[str]
+    removed: list[str]
     groups: list[str]
     source: str
     roles: list[RoleOut]
@@ -107,6 +108,7 @@ async def refresh_roles_from_tahesab(
     return RolesFromTahesabOut(
         created=stats["created"],
         existing=stats["existing"],
+        removed=stats["removed"],
         groups=names,
         source=source,
         roles=list_roles(db),

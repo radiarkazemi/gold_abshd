@@ -169,11 +169,12 @@ export default function AdminRolesTab() {
       const result = await refreshRolesFromTahesab();
       setRoles(result.roles || []);
       const made = (result.created || []).length;
-      setNotice(
-        made
-          ? `${made} گروه تازه از ته‌حساب ساخته شد. کارمزد گروه‌های قبلی دست نخورده است.`
-          : "گروه‌ها از ته‌حساب خوانده شد. گروه تازه‌ای نبود.",
-      );
+      const gone = (result.removed || []).length;
+      const parts = ["گروه‌ها از ته‌حساب خوانده شد."];
+      if (made) parts.push(`${made} گروه تازه ساخته شد.`);
+      if (gone) parts.push(`${gone} گروهی که در ته‌حساب نبود حذف شد.`);
+      if (!made && !gone) parts.push("گروه تازه‌ای نبود.");
+      setNotice(parts.join(" "));
     } catch (e) {
       setError(e.message || "بازخوانی گروه‌ها ناموفق بود");
     } finally {
@@ -184,7 +185,7 @@ export default function AdminRolesTab() {
   return (
     <div>
       <p className="notice-editor__hint" style={{ marginBottom: 12 }}>
-        گروه‌ها فقط از ته‌حساب ساخته می‌شوند. بازخوانی، کارمزد و نمایش قیمت گروه‌های موجود را عوض نمی‌کند.
+        گروه‌ها فقط از ته‌حساب می‌آیند. بازخوانی، کارمزد گروه‌های باقی‌مانده را عوض نمی‌کند و گروهی که در ته‌حساب نیست را برمی‌دارد.
         کارمزد هر کارت در صفحه «قیمت‌ها» است.
       </p>
       <button type="button" className="modal-btn modal-btn--buy" onClick={handleRefresh} disabled={refreshing}>
