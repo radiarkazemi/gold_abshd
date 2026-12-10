@@ -88,20 +88,20 @@ def _parse_tahesab_code(raw) -> int:
     return code
 
 
-async def _require_existing_tahesab_customer(db: Session, code: int) -> None:
-    """App registration is refused until Tahesab already has this code."""
+async def _lookup_tahesab_customer(db: Session, code: int) -> dict | None:
+    """The Tahesab card for this code, or None when that code is free.
+
+    Raises 503 when the bridge does not answer. A returned card includes
+    the name and group (آبشده فروشان or any other kind).
+    """
     if not tahesab.is_configured():
         raise HTTPException(
             status_code=503,
             detail="اتصال ته‌حساب فعال نیست. تا وقتی مشتری در ته‌حساب نباشد، کاربر اپ ساخته نمی‌شود.",
         )
     if not tahesab.is_bridge_mode():
-        if tahesab.lookup_moshtari_by_code(code) == code:
-            return
-        raise HTTPException(
-            status_code=400,
-            detail="این کد در ته‌حساب پیدا نشد. اول مشتری را در ته‌حساب بسازید، بعد کاربر اپ را ثبت کنید.",
-        )
+        data = tahesab.call_method_direct("DoListMoshtari", [int(code)])
+        return tahesab.moshtari_identity(data, code)
 
     from app.models_db import TahesabOutbox
 
@@ -128,12 +128,7 @@ async def _require_existing_tahesab_customer(db: Session, code: int) -> None:
                 data = json.loads(job.result_json or "null")
             except json.JSONDecodeError:
                 data = None
-            if tahesab.payload_has_moshtari_code(data, code):
-                return
-            raise HTTPException(
-                status_code=400,
-                detail="این کد در ته‌حساب پیدا نشد. اول مشتری را در ته‌حساب بسازید، بعد کاربر اپ را ثبت کنید.",
-            )
+            return tahesab.moshtari_identity(data, code)
         if job.status == "error":
             raise HTTPException(
                 status_code=503,
@@ -142,6 +137,16 @@ async def _require_existing_tahesab_customer(db: Session, code: int) -> None:
     raise HTTPException(
         status_code=503,
         detail="پل ته‌حساب در این مدت جواب نداد. پنجره مشکی CMD را باز نگه دارید و دوباره ثبت کنید.",
+    )
+
+
+def _app_user_holding_code(db: Session, code: int):
+    from sqlalchemy import or_
+
+    return (
+        db.query(User)
+        .filter(or_(User.tahesab_moshtari_id == int(code), User.user_code == str(code)))
+        .first()
     )
 
 
@@ -161,6 +166,18 @@ async def provision_tahesab_customer(
     gold_side, cash_side = _opening_sides(payload.opening_gold_side, payload.opening_cash_side)
     gold = _signed_amount(payload.opening_gold_grams, gold_side)
     cash = _signed_amount(payload.opening_cash_toman, cash_side)
+    holder = _app_user_holding_code(db, code)
+    if holder:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"کد {code} روی کاربر «{holder.full_name or holder.user_code}» است. "
+                "دو نفر نمی‌توانند یک کد داشته باشند."
+            ),
+        )
+    existing = await _lookup_tahesab_customer(db, code)
+    if existing:
+        raise HTTPException(status_code=409, detail=tahesab.code_taken_message(existing))
     try:
         queued = tahesab.create_moshtari(
             name=name,
@@ -205,7 +222,15 @@ async def create_user(
             status_code=400,
             detail="ساخت مشتری در ته‌حساب جدا از ثبت اپ است. اول همان کد را در ته‌حساب بسازید.",
         )
-    await _require_existing_tahesab_customer(db, tahesab_code)
+    identity = await _lookup_tahesab_customer(db, tahesab_code)
+    if not identity:
+        raise HTTPException(
+            status_code=400,
+            detail="این کد در ته‌حساب پیدا نشد. اول مشتری را در ته‌حساب بسازید، بعد کاربر اپ را ثبت کنید.",
+        )
+    conflict = tahesab.other_person_on_code(payload.full_name, identity)
+    if conflict:
+        raise HTTPException(status_code=409, detail=conflict)
 
     user, reg_key = create_user_with_key(
         db,
@@ -220,6 +245,7 @@ async def create_user(
         user_code=str(tahesab_code),
         tahesab_moshtari_id=tahesab_code,
     )
+    tahesab.assign_user_tahesab_group(db, user, identity.get("group_name"))
     return AdminCreateUserOut(
         user_id=user.id,
         user_code=user.user_code,

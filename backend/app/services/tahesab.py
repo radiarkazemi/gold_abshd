@@ -27,6 +27,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 import jdatetime
+from sqlalchemy import or_
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -1159,8 +1160,78 @@ def deactivate_manual_abshode_sellers(db: Session, *, commit: bool = True) -> in
     return len(rows)
 
 
+def _role_for_tahesab_group(db: Session, group_name: str):
+    """Find or create the app category that matches a Tahesab customer group."""
+    from app.models_db import CommissionTypeEnum, Role, gen_uuid
+
+    name = (group_name or "").strip()
+    if not name:
+        return None
+    wanted = _normalize_person_name(name)
+    for role in db.query(Role).all():
+        if _normalize_person_name(role.name) == wanted:
+            return role
+    role = Role(
+        id=gen_uuid(),
+        name=name,
+        commission_type=CommissionTypeEnum.fixed,
+        commission_value=0,
+    )
+    db.add(role)
+    db.flush()
+    return role
+
+
+def assign_user_tahesab_group(db: Session, user, group_name: str | None) -> bool:
+    """Point the app user at the category named by their Tahesab group."""
+    role = _role_for_tahesab_group(db, group_name or "")
+    if role is None or getattr(user, "role_id", None) == role.id:
+        return False
+    user.role_id = role.id
+    db.add(user)
+    db.commit()
+    return True
+
+
+def apply_customer_groups(db: Session, payload: Any) -> int:
+    """Update each linked app user's category from their Tahesab group.
+
+    آبشده فروشان and every other group name on the list are applied.
+    Customers with no app user are left alone.
+    """
+    from app.models_db import User
+
+    updated = 0
+    for row in parse_moshtari_detail_rows(payload):
+        group = (row.get("group_name") or "").strip()
+        if not group:
+            continue
+        code = int(row["code"])
+        users = (
+            db.query(User)
+            .filter(or_(User.tahesab_moshtari_id == code, User.user_code == str(code)))
+            .all()
+        )
+        if not users:
+            continue
+        role = _role_for_tahesab_group(db, group)
+        if role is None:
+            continue
+        for user in users:
+            if user.role_id == role.id:
+                continue
+            user.role_id = role.id
+            db.add(user)
+            updated += 1
+    if updated:
+        db.commit()
+        logger.info("[tahesab] updated %s app user group(s) from Tahesab", updated)
+    return updated
+
+
 def apply_abshode_sellers_payload(db: Session, payload: Any) -> dict[str, Any]:
-    """Apply a bridged DoListMoshtari ack into tehran_dealers."""
+    """Apply a bridged DoListMoshtari ack into tehran_dealers and app categories."""
+    roles_updated = apply_customer_groups(db, payload)
     sellers = sellers_from_moshtari_payload(payload)
     if not sellers:
         logger.warning(
@@ -1174,9 +1245,12 @@ def apply_abshode_sellers_payload(db: Session, payload: Any) -> dict[str, Any]:
             "updated": 0,
             "deactivated": 0,
             "total": 0,
+            "roles_updated": roles_updated,
             "group": settings.TAHESAB_ABSHODE_SELLERS_GROUP,
         }
-    return upsert_abshode_sellers(db, sellers)
+    result = upsert_abshode_sellers(db, sellers)
+    result["roles_updated"] = roles_updated
+    return result
 
 
 # Soft-refresh backoff when Tahesab is unreachable (avoid hammering every desk poll).
@@ -1246,6 +1320,9 @@ def sync_abshode_sellers_from_tahesab(db: Session, *, force: bool = False) -> di
         }
 
     try:
+        listed = call_method_direct("DoListMoshtari", [1, 50000])
+        if listed:
+            apply_customer_groups(db, listed)
         sellers = list_moshtari_in_group()
     except Exception:
         logger.exception("[tahesab] list_moshtari_in_group failed")
@@ -2313,8 +2390,9 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
         apply_abshode_sellers_payload(db, result or {})
         return
 
-    # Existence check for app registration. The caller reads result_json.
+    # Existence check for app registration. Also refresh that customer's group.
     if job.ref_type == MOSHTARI_LOOKUP_REF:
+        apply_customer_groups(db, result or {})
         return
 
     if job.ref_type == "hedge-delete" or (getattr(job, "method", None) == "DoDeleteSanad"):
@@ -2420,11 +2498,61 @@ def _moshtari_codes_from_payload(data: Any) -> list[int]:
 
 def payload_has_moshtari_code(data: Any, code: int) -> bool:
     """True when a DoListMoshtari body includes this customer code."""
+    return moshtari_identity(data, code) is not None
+
+
+def _normalize_person_name(value: str | None) -> str:
+    text = str(value or "").strip()
+    text = text.replace("\u200c", "").replace("\u200d", "")
+    text = text.replace("\u064a", "\u06cc").replace("\u0643", "\u06a9").replace("\u0629", "\u0647")
+    return " ".join(text.split()).casefold()
+
+
+def names_are_same_customer(left: str | None, right: str | None) -> bool:
+    """True when both names are present and the same person after Persian folding."""
+    a = _normalize_person_name(left)
+    b = _normalize_person_name(right)
+    return bool(a) and a == b
+
+
+def moshtari_identity(data: Any, code: int) -> dict[str, Any] | None:
+    """The Tahesab card for this code, including name and group, or None."""
     try:
         n = int(code)
     except (TypeError, ValueError):
-        return False
-    return n > 0 and n in _moshtari_codes_from_payload(data)
+        return None
+    if n <= 0:
+        return None
+    for row in parse_moshtari_detail_rows(data):
+        if row["code"] == n:
+            return row
+    return None
+
+
+def other_person_on_code(app_name: str | None, identity: dict[str, Any] | None) -> str | None:
+    """Refuse when this code already belongs to a different Tahesab customer."""
+    if not identity:
+        return None
+    owner = (identity.get("name") or "").strip()
+    if names_are_same_customer(app_name, owner):
+        return None
+    group = (identity.get("group_name") or "").strip()
+    group_bit = f" در گروه «{group}»" if group else ""
+    shown = owner or "مشتری دیگری"
+    return (
+        f"کد {identity['code']} در ته‌حساب برای «{shown}»{group_bit} است. "
+        "دو نفر نمی‌توانند یک کد داشته باشند."
+    )
+
+
+def code_taken_message(identity: dict[str, Any]) -> str:
+    owner = (identity.get("name") or "").strip() or "مشتری دیگری"
+    group = (identity.get("group_name") or "").strip()
+    group_bit = f" در گروه «{group}»" if group else ""
+    return (
+        f"کد {identity['code']} قبلاً برای «{owner}»{group_bit} ثبت شده است. "
+        "برای مشتری جدید کد دیگری انتخاب کنید."
+    )
 
 
 def lookup_moshtari_by_phone(tel: str) -> int | None:
@@ -2498,18 +2626,22 @@ def _preferred_code_from_params(params: list[Any]) -> int | None:
     return n if n > 0 else None
 
 
+def moshtari_code_taken_error(error: str | None) -> bool:
+    """True when DoNewMoshtari failed because that customer code is already used."""
+    text = str(error or "")
+    if "تلفن" in text:
+        return False
+    return "کد" in text and "تکراری" in text
+
+
 def resolve_duplicate_moshtari(params: list[Any]) -> int | None:
-    """On DoNewMoshtari تکراری: reuse the existing card instead of a second one."""
+    """On a duplicate phone, reuse that person's existing card.
+
+    A duplicate customer code is a different person. Callers must not
+    attach the new name to the code that already exists.
+    """
     tel = params[2] if len(params) > 2 else ""
-    pref = _preferred_code_from_params(params)
-    linked = lookup_existing_moshtari(
-        tel=str(tel) if tel is not None else "",
-        preferred_code=pref,
-    )
-    if linked is not None:
-        return linked
-    # Tahesab already has this phone/code — work on the requested Code.
-    return pref
+    return lookup_existing_moshtari(tel=str(tel) if tel is not None else "")
 
 
 def process_outbox_job(db: Session, job) -> str:
@@ -2535,6 +2667,13 @@ def process_outbox_job(db: Session, job) -> str:
 
     err = _error_text(data)
     if err:
+        if job.method == "DoNewMoshtari" and moshtari_code_taken_error(err):
+            job.last_error = err[:2000]
+            job.status = "error"
+            db.add(job)
+            db.commit()
+            logger.info("[tahesab] refused duplicate customer code: %s", err)
+            return "error"
         if job.method == "DoNewMoshtari" and ("تلفن تکراری" in err or "تکراری" in err):
             linked = resolve_duplicate_moshtari(params)
             if linked is not None:
