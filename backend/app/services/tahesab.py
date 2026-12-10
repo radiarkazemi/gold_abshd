@@ -1044,7 +1044,7 @@ def list_moshtari_in_group(group_name: str | None = None) -> list[dict[str, Any]
     for code, row in list(by_code.items()):
         if row.get("name"):
             continue
-        detail = call_method_direct("DoListMoshtari", [code])
+        detail = call_method_direct("DoListMoshtari", moshtari_by_code_params(code))
         parsed = parse_moshtari_detail_rows(detail)
         if parsed:
             row["name"] = parsed[0].get("name") or f"کد {code}"
@@ -2628,6 +2628,22 @@ def lookup_moshtari_by_phone(tel: str) -> int | None:
     return None
 
 
+def moshtari_by_code_params(code: int) -> list[int]:
+    """DoListMoshtari from-to for one customer code.
+
+    A single number is a phone search. Code 1032 sent that way comes back
+    «هیچ رکوردی یافت نشد» even when that customer exists.
+    """
+    n = int(code)
+    return [n, n]
+
+
+def moshtari_empty_error(error: str | None) -> bool:
+    """True when DoListMoshtari found nobody, which is an empty result."""
+    text = str(error or "")
+    return "هیچ رکوردی" in text or "رکوردی یافت نشد" in text
+
+
 def lookup_moshtari_by_code(code: int) -> int | None:
     """DoListMoshtari by moshtari Code; None if that card does not exist."""
     try:
@@ -2636,7 +2652,7 @@ def lookup_moshtari_by_code(code: int) -> int | None:
         return None
     if n <= 0:
         return None
-    data = call_method_direct("DoListMoshtari", [n])
+    data = call_method_direct("DoListMoshtari", moshtari_by_code_params(n))
     codes = _moshtari_codes_from_payload(data)
     if n in codes:
         return n
@@ -2711,6 +2727,15 @@ def process_outbox_job(db: Session, job) -> str:
 
     err = _error_text(data)
     if err:
+        if job.method == "DoListMoshtari" and moshtari_empty_error(err):
+            result = {"DoListMoshtari": [], "note": err}
+            job.status = "done"
+            job.result_json = json.dumps(result, ensure_ascii=False)
+            job.last_error = None
+            apply_bridge_result(db, job, result)
+            db.add(job)
+            db.commit()
+            return "done"
         if job.method == "DoNewMoshtari" and moshtari_code_taken_error(err):
             job.last_error = err[:2000]
             job.status = "error"
