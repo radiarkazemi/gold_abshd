@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { createPortal } from "react-dom";
 import { APP_BUILD_V } from "../brandAssets";
-import { appKindFromPath, appUpdateDocumentUrl } from "../utils/appUpdate";
+import { appKindFromPath, appUpdateDocumentUrl, dismissUpdateNotices } from "../utils/appUpdate";
 import "./UpdatePrompt.css";
 
 const EVENT_NAME = "app-update-available";
@@ -24,9 +24,9 @@ export function applyAppUpdateNow(build) {
       /* ignore */
     }
   }
-  // Navigate immediately. Waiting on cache cleanup, or unregistering the
-  // worker, makes iOS keep the old screen until the app is closed.
-  window.location.assign(appUpdateDocumentUrl(window.location.href));
+  dismissUpdateNotices();
+  // Navigate in this turn. A waiting worker was leaving the bar up after every tap.
+  window.location.replace(appUpdateDocumentUrl(window.location.href));
 }
 
 /**
@@ -51,8 +51,16 @@ export default function UpdatePrompt() {
       const build = ev?.detail?.build || null;
       const app = ev?.detail?.app;
       if (app && app !== kind) return;
-      if (build && build === APP_BUILD_V) return;
-      if (build) setRemoteBuild(build);
+      // A service-worker ping with no build, or a ping for the build already
+      // on screen, must not bring the bar back.
+      if (!build || build === APP_BUILD_V) {
+        if (build === APP_BUILD_V) {
+          setVisible(false);
+          dismissUpdateNotices();
+        }
+        return;
+      }
+      setRemoteBuild(build);
       setVisible(true);
     }
     window.addEventListener(EVENT_NAME, show);
@@ -64,10 +72,13 @@ export default function UpdatePrompt() {
         if (!res.ok) return;
         const data = await res.json();
         const remote = data?.build;
-        if (remote && remote !== APP_BUILD_V) {
-          setRemoteBuild(remote);
-          setVisible(true);
+        if (!remote || remote === APP_BUILD_V) {
+          setVisible(false);
+          if (remote === APP_BUILD_V) dismissUpdateNotices();
+          return;
         }
+        setRemoteBuild(remote);
+        setVisible(true);
       } catch {
         /* offline */
       }
@@ -92,6 +103,7 @@ export default function UpdatePrompt() {
   const applyUpdate = useCallback(() => {
     if (busy) return;
     setBusy(true);
+    setVisible(false);
     applyAppUpdateNow(remoteBuild);
   }, [busy, remoteBuild]);
 

@@ -53,7 +53,6 @@ async function announceAppUpdate() {
         lang: "fa",
         tag: notice.tag,
         renotify: true,
-        requireInteraction: true,
         data: { kind: "app_update", url: notice.url },
         actions: [{ action: "update", title: "بروزرسانی" }],
       });
@@ -63,14 +62,19 @@ async function announceAppUpdate() {
   }
 }
 
+function closeUpdateNotices() {
+  return self.registration.getNotifications().then((notes) => {
+    for (const note of notes) {
+      if (note.tag === "app-update-client" || note.tag === "app-update-admin") note.close();
+    }
+  });
+}
+
 self.addEventListener("install", (event) => {
-  // First install takes control immediately. An update stays waiting so the
-  // open PWA can show the بروزرسانی button instead of swapping silently.
-  if (!self.registration.active) {
-    self.skipWaiting();
-    return;
-  }
-  event.waitUntil(announceAppUpdate());
+  // Take control on this install. A worker left waiting kept the بروزرسانی
+  // bar on screen after every tap.
+  self.skipWaiting();
+  if (self.registration.active) event.waitUntil(announceAppUpdate());
 });
 
 self.addEventListener("activate", (event) => {
@@ -186,8 +190,9 @@ function showAdminNotification(title, options) {
 
 self.addEventListener("message", (event) => {
   const data = event.data || {};
-  if (data.type === "SKIP_WAITING") {
-    self.skipWaiting();
+  if (data.type === "SKIP_WAITING" || data.type === "DISMISS_APP_UPDATE") {
+    if (data.type === "SKIP_WAITING") self.skipWaiting();
+    event.waitUntil(closeUpdateNotices());
     return;
   }
   if (data.type === "SHOW_NOTIFICATION") {
