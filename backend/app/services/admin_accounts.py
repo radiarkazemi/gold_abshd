@@ -13,6 +13,7 @@ import string
 from datetime import datetime, timedelta
 
 import bcrypt
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.models_db import AdminUser, AdminActivityLog, OtpCode
@@ -90,7 +91,14 @@ def _generate_registration_key() -> str:
 
 def verify_sub_admin_password(db: Session, username: str, password: str) -> AdminUser | None:
     """Step 1 of login: just the password check, no OTP yet."""
-    row = db.query(AdminUser).filter(AdminUser.username == username, AdminUser.is_active == True).first()  # noqa: E712
+    name = (username or "").strip()
+    if not name:
+        return None
+    row = (
+        db.query(AdminUser)
+        .filter(func.lower(AdminUser.username) == name.lower(), AdminUser.is_active == True)  # noqa: E712
+        .first()
+    )
     if not row:
         return None
     if not bcrypt.checkpw(password.encode(), row.password_hash.encode()):
@@ -210,25 +218,38 @@ def send_login_otp(db: Session, admin_user: AdminUser) -> str:
     return code
 
 
-def verify_login_otp(db: Session, admin_user: AdminUser, code: str, registration_key: str | None) -> AdminUser:
+def verify_login_otp(
+    db: Session,
+    admin_user: AdminUser,
+    code: str,
+    registration_key: str | None,
+    *,
+    require_otp: bool = True,
+) -> AdminUser:
     """Step 2 of login. On first activation (activated_at is None),
     registration_key must match and not be expired - after this call
     succeeds once, activated_at is set and the key is no longer needed
-    on future logins."""
-    otp = (
-        db.query(OtpCode)
-        .filter(
-            OtpCode.phone_number == admin_user.phone_number,
-            OtpCode.code == code,
-            OtpCode.is_used.is_(False),
+    on future logins.
+
+    require_otp is false while send_sms only prints to the server log.
+    The registration key still gates the first login.
+    """
+    otp = None
+    if require_otp:
+        otp = (
+            db.query(OtpCode)
+            .filter(
+                OtpCode.phone_number == admin_user.phone_number,
+                OtpCode.code == code,
+                OtpCode.is_used.is_(False),
+            )
+            .order_by(OtpCode.created_at.desc())
+            .first()
         )
-        .order_by(OtpCode.created_at.desc())
-        .first()
-    )
-    if not otp:
-        raise ValueError("کد وارد شده صحیح نیست")
-    if otp.expires_at < datetime.utcnow():
-        raise ValueError("کد وارد شده منقضی شده است")
+        if not otp:
+            raise ValueError("کد وارد شده صحیح نیست")
+        if otp.expires_at < datetime.utcnow():
+            raise ValueError("کد وارد شده منقضی شده است")
 
     if admin_user.activated_at is None:
         if not registration_key:
@@ -239,7 +260,8 @@ def verify_login_otp(db: Session, admin_user: AdminUser, code: str, registration
             raise ValueError("کد ثبت‌نام منقضی شده است")
         admin_user.activated_at = datetime.utcnow()
 
-    otp.is_used = True
+    if otp is not None:
+        otp.is_used = True
     admin_user.last_login_at = datetime.utcnow()
     db.commit()
     db.refresh(admin_user)
