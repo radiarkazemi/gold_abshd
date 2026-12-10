@@ -1079,22 +1079,16 @@ export async function createUserAdmin({
   return res.json();
 }
 
-export async function updateUserAdmin(userId, { fullName, roleId, nationalId, notes, referrer, maxDevices }) {
-  const res = await fetch(`${API_BASE}/api/admin/users/${userId}`, {
+export async function setUserRegistrationExpiry(userId, expiresOn) {
+  const res = await fetch(`${API_BASE}/api/admin/users/${userId}/expiry`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
-    body: JSON.stringify({
-      full_name: fullName,
-      role_id: roleId,
-      national_id: nationalId,
-      notes: notes,
-      referrer: referrer,
-      max_devices: maxDevices == null || maxDevices === "" ? null : Number(maxDevices),
-    }),
+    body: JSON.stringify({ expires_on: expiresOn }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "Failed to update user");
+    const detail = err.detail;
+    throw new Error(typeof detail === "string" ? detail : "ذخیره تاریخ انقضا ناموفق بود");
   }
   return res.json();
 }

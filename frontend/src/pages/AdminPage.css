@@ -536,19 +536,129 @@
 }
 
 /* --- User detail panel --- */
+.user-detail-dim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: rgba(8, 7, 4, 0.7);
+  backdrop-filter: blur(2px);
+}
+
+.user-detail-slot {
+  position: fixed;
+  z-index: 81;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: min(460px, 100%);
+  margin-inline: auto;
+  max-height: calc(100svh - env(safe-area-inset-top) - 10px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
 .user-detail {
-  width: 100%;
-  max-width: 460px;
-  max-height: 88vh;
-  overflow-y: auto;
+  min-height: 0;
+  max-height: calc(100svh - env(safe-area-inset-top) - 10px);
+  overflow-x: hidden;
+  overflow-y: scroll;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
   background: var(--surface);
   border: 1px solid var(--hairline);
+  border-bottom: none;
   border-radius: 22px 22px 0 0;
-  padding: 14px 22px 30px;
+  padding: 10px 22px calc(28px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+}
+
+.user-detail__top {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  margin: -10px -22px 12px;
+  padding: 8px 22px 8px;
+  background: var(--surface);
+}
+
+.user-detail__handle {
+  width: 46px;
+  height: 22px;
+  border: none;
+  border-radius: 999px;
+  background:
+    linear-gradient(var(--hairline), var(--hairline)) center / 36px 4px no-repeat,
+    transparent;
+  padding: 0;
+  touch-action: none;
+  cursor: pointer;
+}
+
+.user-detail__close {
+  align-self: flex-start;
+  border: 1px solid var(--hairline);
+  background: var(--surface-raised);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 6px 16px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.user-expiry__who {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.user-expiry__note {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.user-expiry .jalali-cal__trigger {
+  font-size: 16px;
+  padding: 12px 14px;
+}
+
+.user-expiry .jalali-cal__popup {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  top: max(12px, calc(50dvh - 170px));
+  bottom: auto;
+  transform: translateX(-50%);
+  width: min(280px, calc(100vw - 32px));
+  z-index: 90;
+}
+
+@media (max-width: 639px) {
+  .user-detail-slot,
+  .user-detail {
+    height: calc(100svh - env(safe-area-inset-top) - 10px);
+  }
 }
 
 @media (min-width: 640px) {
+  .user-detail-slot {
+    top: 4dvh;
+    bottom: auto;
+    max-height: min(92dvh, 760px);
+  }
+
   .user-detail {
+    max-height: min(92dvh, 760px);
+    border-bottom: 1px solid var(--hairline);
     border-radius: var(--radius-lg);
   }
 }

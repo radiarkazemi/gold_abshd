@@ -41,7 +41,6 @@ from fastapi import HTTPException
 from app.models_db import (
     Order,
     User,
-    Role,
     BalanceTransaction,
     OrderStatusEnum,
     TransactionReasonEnum,
@@ -675,37 +674,6 @@ def list_users_with_balance(db: Session, search: str | None = None) -> list[dict
             "device_count": len(user.devices) if user.devices is not None else 0,
         })
     return results
-
-
-def update_user(db: Session, user_id: str, full_name: str | None, role_id: str | None,
-                 national_id: str | None, notes: str | None, referrer: str | None = None,
-                 max_devices: int | None = None) -> User:
-    user = get_user_or_404(db, user_id)
-
-    if full_name is not None:
-        user.full_name = full_name
-    if role_id is not None:
-        role = db.query(Role).filter(Role.id == role_id).first()
-        if not role:
-            raise HTTPException(status_code=400, detail="دسته‌بندی انتخاب‌شده پیدا نشد")
-        user.role_id = role_id
-    if national_id is not None:
-        user.national_id = national_id
-    if notes is not None:
-        user.notes = notes
-    if referrer is not None:
-        user.referrer = referrer
-    if max_devices is not None:
-        max_devices = int(max_devices)
-        if max_devices < 1:
-            raise HTTPException(status_code=400, detail="تعداد دستگاه باید حداقل ۱ باشد")
-        if max_devices > 20:
-            raise HTTPException(status_code=400, detail="تعداد دستگاه نمی‌تواند بیشتر از ۲۰ باشد")
-        user.max_devices = max_devices
-
-    db.commit()
-    db.refresh(user)
-    return user
 
 
 def order_customer_fields(db: Session, order: Order) -> dict:

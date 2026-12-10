@@ -10,7 +10,8 @@ handing it to someone in person.
 """
 import random
 import string
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
@@ -74,6 +75,24 @@ def activate_key(db: Session, reg_key: RegistrationKey, device_id: str, device_i
     user.device_info = device_info or ""
 
     db.commit()
+
+
+def expiry_end_of_tehran_day(day: date) -> datetime:
+    """Last second of that Iran calendar day, stored as naive UTC."""
+    end = datetime.combine(day, time(23, 59, 59), tzinfo=ZoneInfo("Asia/Tehran"))
+    return end.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def set_registration_expiry(db: Session, user: User, day: date) -> RegistrationKey:
+    """Change only the registration-code expiry. Profile fields stay as they are."""
+    key = user.registration_key
+    if key is None:
+        raise HTTPException(status_code=400, detail="کد ثبت‌نامی برای این کاربر نیست")
+    key.expires_at = expiry_end_of_tehran_day(day)
+    db.add(key)
+    db.commit()
+    db.refresh(key)
+    return key
 
 
 def ban_registration_key(db: Session, user: User):

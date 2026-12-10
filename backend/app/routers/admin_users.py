@@ -12,12 +12,12 @@ from app.admin_auth import require_permission
 from app.models_db import Order, BalanceTransaction, User
 from app.schemas.admin import (
     UserSummaryOut, UserDetailOut, TransactionOut, BalanceAdjustIn, BlockUserIn,
-    TradingBanUserIn, AdminCreateUserIn, AdminCreateUserOut, AdminUpdateUserIn,
+    TradingBanUserIn, AdminCreateUserIn, AdminCreateUserOut, UserExpiryIn, UserExpiryOut,
     AdminProvisionTahesabIn, AdminProvisionTahesabOut,
     AdminTahesabLookupIn, AdminTahesabLookupOut,
     TermsAcceptanceSummaryOut, TermsAcceptancesReportOut, BalanceTransactionUpdateIn,
 )
-from app.services.registration import create_user_with_key, delete_user
+from app.services.registration import create_user_with_key, delete_user, set_registration_expiry
 from app.services import tahesab
 from app.services.devices import list_user_devices, revoke_user_device, count_user_devices
 from app.services.terms import (
@@ -34,7 +34,6 @@ from app.services.orders import (
     delete_admin_adjustment as delete_admin_adjustment_db,
     set_user_blocked,
     set_user_trading_banned,
-    update_user as update_user_db,
 )
 
 logger = logging.getLogger(__name__)
@@ -476,13 +475,25 @@ async def ban_user_trading(user_id: str, payload: TradingBanUserIn, db: Session 
     return _user_summary(db, user)
 
 
-@router.patch("/{user_id}", response_model=UserSummaryOut)
-async def edit_user(user_id: str, payload: AdminUpdateUserIn, db: Session = Depends(get_db), _admin=Depends(require_permission("users"))):
-    user = update_user_db(
-        db, user_id, payload.full_name, payload.role_id,
-        payload.national_id, payload.notes, payload.referrer, payload.max_devices,
+@router.patch("/{user_id}/expiry", response_model=UserExpiryOut)
+async def edit_user_expiry(
+    user_id: str,
+    payload: UserExpiryIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("users")),
+):
+    """The app may change only the registration-code expiry."""
+    user = get_user_or_404(db, user_id)
+    key = set_registration_expiry(db, user, payload.expires_on)
+    return UserExpiryOut(expires_at=key.expires_at)
+
+
+@router.patch("/{user_id}")
+async def edit_user(user_id: str, db: Session = Depends(get_db), _admin=Depends(require_permission("users"))):
+    raise HTTPException(
+        status_code=400,
+        detail="فقط تاریخ انقضای کد ثبت‌نام از اپ قابل تغییر است.",
     )
-    return _user_summary(db, user)
 
 
 @router.delete("/{user_id}")
