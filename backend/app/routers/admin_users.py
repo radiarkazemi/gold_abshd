@@ -148,13 +148,13 @@ async def _lookup_tahesab_customer(db: Session, code: int) -> dict | None:
             detail="اتصال ته‌حساب فعال نیست. تا وقتی مشتری در ته‌حساب نباشد، کاربر اپ ساخته نمی‌شود.",
         )
     if not tahesab.is_bridge_mode():
-        data = tahesab.call_method_direct("DoListMoshtari", [int(code)])
+        data = tahesab.call_method_direct("DoListMoshtari", tahesab.moshtari_by_code_params(code))
         return tahesab.moshtari_identity(data, code)
 
     oid = tahesab.enqueue_method(
         db,
         "DoListMoshtari",
-        [int(code)],
+        tahesab.moshtari_by_code_params(code),
         ref_type=tahesab.MOSHTARI_LOOKUP_REF,
         ref_id=f"{code}-{uuid.uuid4().hex[:10]}",
     )
@@ -168,6 +168,8 @@ async def _lookup_tahesab_customer(db: Session, code: int) -> dict | None:
             detail="پل ته‌حساب در این مدت جواب نداد. پنجره مشکی CMD را باز نگه دارید و دوباره ثبت کنید.",
         )
     if job.status == "error":
+        if tahesab.moshtari_empty_error(job.last_error):
+            return None
         raise HTTPException(
             status_code=503,
             detail="ته‌حساب به جستجوی این کد جواب نداد. پنجره پل باید باز باشد.",

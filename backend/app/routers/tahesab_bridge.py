@@ -179,7 +179,13 @@ def bridge_ack(payload: AckIn, db: Session = Depends(get_db), _auth=Depends(_req
     else:
         err = (payload.error or "unknown")[:2000]
         # New TEST book has no old vouchers. Tahesab logs each retry as ارسال ناموفق.
-        if (job.method or "") == "DoDeleteSanad" and tahesab.sanad_missing_error(err):
+        if (job.method or "") == "DoListMoshtari" and tahesab.moshtari_empty_error(err):
+            result = {"DoListMoshtari": [], "note": err}
+            job.status = "done"
+            job.result_json = json.dumps(result, ensure_ascii=False)
+            job.last_error = None
+            tahesab.apply_bridge_result(db, job, result)
+        elif (job.method or "") == "DoDeleteSanad" and tahesab.sanad_missing_error(err):
             try:
                 params = json.loads(job.params_json or "[]")
             except json.JSONDecodeError:
@@ -725,6 +731,12 @@ while ($true) {{
       if (-not $factor) {{ $factor = "duplicate" }}
       Ack-Bridge $jobId $true (@{{ OK = $factor; linked = $true; note = $errText }}) "" $false
       Write-Host "  OK (factor already exists): $factor"
+      continue
+    }}
+
+    if ($errText -and $methodName -eq "DoListMoshtari" -and ($errText -match "هیچ رکوردی|رکوردی یافت نشد")) {{
+      Ack-Bridge $jobId $true (@{{ DoListMoshtari = @(); note = $errText }}) "" $false
+      Write-Host "  OK (no customer rows): $errText"
       continue
     }}
 

@@ -71,6 +71,7 @@ def test_agent_is_final_shop_and_waits_for_tahesab():
     assert "TEST books only" not in script
     assert '$TargetLabel -eq "TEST"' in script
     assert "Refusing duplicate customer code" in script
+    assert "OK (no customer rows)" in script
 
 
 def test_db_guard_allows_test_blocks_main():
@@ -106,6 +107,12 @@ def test_lookup_card_keeps_phone_national_id_and_balance_side():
     assert rows[0]["referrer"] == "احمد"
     assert tahesab.signed_balance_parts(1.25) == (1.25, "creditor")
     assert tahesab.signed_balance_parts(-3) == (3, "debtor")
+
+
+def test_customer_code_search_is_a_range_not_a_phone():
+    assert tahesab.moshtari_by_code_params(1032) == [1032, 1032]
+    assert tahesab.moshtari_empty_error("هیچ رکوردی یافت نشد")
+    assert not tahesab.moshtari_empty_error("کد مشتری تکراری")
 
 
 def test_payload_has_moshtari_code():

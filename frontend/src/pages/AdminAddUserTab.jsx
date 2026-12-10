@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { fetchRoles, createUserAdmin, provisionTahesabCustomer, lookupTahesabCustomer } from "../api";
+import { fetchRoles, createUserAdmin, lookupTahesabCustomer } from "../api";
 import { copyText } from "../utils/clipboard";
 
 export default function AdminAddUserTab() {
@@ -14,9 +14,7 @@ export default function AdminAddUserTab() {
   const [maxDevices, setMaxDevices] = useState(1);
   const [tahesabCode, setTahesabCode] = useState("");
   const [tahesabNote, setTahesabNote] = useState("");
-  const [provisioning, setProvisioning] = useState(false);
   const [lookingUp, setLookingUp] = useState(false);
-  const [lookedUp, setLookedUp] = useState(false);
   const [openingGoldGrams, setOpeningGoldGrams] = useState("");
   const [openingGoldSide, setOpeningGoldSide] = useState("creditor");
   const [openingCashToman, setOpeningCashToman] = useState("");
@@ -90,7 +88,6 @@ export default function AdminAddUserTab() {
     setMaxDevices(1);
     setTahesabCode("");
     setTahesabNote("");
-    setLookedUp(false);
     setOpeningGoldGrams("");
     setOpeningGoldSide("creditor");
     setOpeningCashToman("");
@@ -163,44 +160,14 @@ export default function AdminAddUserTab() {
         setOpeningCashToman(amountField(found.cash_toman));
         setOpeningCashSide(found.cash_side || "creditor");
       }
-      setLookedUp(true);
       const group = found.group_name ? `، گروه «${found.group_name}»` : "";
       setTahesabNote(
         `«${found.full_name || found.tahesab_code}»${group} از ته‌حساب آمد. فیلدهای خالی اپ را پر کنید و ثبت کاربر اپ را بزنید.`,
       );
     } catch (err) {
-      setLookedUp(false);
       setError(err.message || "جستجو در ته‌حساب ناموفق بود");
     } finally {
       setLookingUp(false);
-    }
-  }
-
-  async function handleProvision() {
-    setError("");
-    setTahesabNote("");
-    if (!tahesabCode || !fullName) {
-      setError("برای ساخت در ته‌حساب، کد مشتری و نام لازم است");
-      return;
-    }
-    setProvisioning(true);
-    try {
-      const res = await provisionTahesabCustomer({
-        tahesabCode,
-        fullName,
-        phoneNumber,
-        nationalId,
-        referrer,
-        openingGoldGrams,
-        openingGoldSide,
-        openingCashToman,
-        openingCashSide,
-      });
-      setTahesabNote(res.message || "در صف ته‌حساب قرار گرفت");
-    } catch (err) {
-      setError(err.message || "ثبت در ته‌حساب ناموفق بود");
-    } finally {
-      setProvisioning(false);
     }
   }
 
@@ -219,10 +186,7 @@ export default function AdminAddUserTab() {
             type="text"
             className="field__input"
             value={tahesabCode}
-            onChange={(e) => {
-              setTahesabCode(e.target.value.replace(/[^\d]/g, ""));
-              setLookedUp(false);
-            }}
+            onChange={(e) => setTahesabCode(e.target.value.replace(/[^\d]/g, ""))}
             placeholder="مثلاً 1500"
             dir="ltr"
             inputMode="numeric"
@@ -263,7 +227,7 @@ export default function AdminAddUserTab() {
 
       <div className="add-user-form__balance">
         <label className="field">
-          <span className="field__label">مانده طلا از قبل (گرم)</span>
+          <span className="field__label">مانده طلا در ته‌حساب (گرم)</span>
           <input
             type="text"
             className="field__input"
@@ -289,7 +253,7 @@ export default function AdminAddUserTab() {
 
       <div className="add-user-form__balance">
         <label className="field">
-          <span className="field__label">مانده تومان از قبل</span>
+          <span className="field__label">مانده تومان در ته‌حساب</span>
           <input
             type="text"
             className="field__input"
@@ -313,16 +277,6 @@ export default function AdminAddUserTab() {
         </label>
       </div>
 
-      {!lookedUp && (
-        <button
-          type="button"
-          className="modal-btn"
-          disabled={provisioning}
-          onClick={handleProvision}
-        >
-          {provisioning ? "در حال فرستادن به ته‌حساب…" : "ساخت این کد در ته‌حساب"}
-        </button>
-      )}
       {tahesabNote && <p className="add-user-form__note">{tahesabNote}</p>}
 
       <label className="field">
