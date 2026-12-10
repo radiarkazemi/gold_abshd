@@ -84,6 +84,26 @@ class AdminCreateUserOut(BaseModel):
     tahesab_code: int | None = None
 
 
+class AdminProvisionTahesabIn(BaseModel):
+    """Create the Tahesab customer only. Does not create an app user."""
+
+    tahesab_code: int
+    full_name: str
+    phone_number: str = ""
+    national_id: str = ""
+    referrer: str = ""
+    opening_gold_grams: float = 0
+    opening_gold_side: str = "creditor"
+    opening_cash_toman: float = 0
+    opening_cash_side: str = "creditor"
+
+
+class AdminProvisionTahesabOut(BaseModel):
+    tahesab_code: int
+    queued: bool
+    message: str
+
+
 class AdminUpdateUserIn(BaseModel):
     full_name: Optional[str] = None
     role_id: Optional[str] = None

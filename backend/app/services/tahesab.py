@@ -893,6 +893,7 @@ def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
 
 
 ABSHODE_SELLERS_REF = "abshode-sellers"
+MOSHTARI_LOOKUP_REF = "moshtari-lookup"
 
 
 def _group_name_matches(row_group: str, target: str) -> bool:
@@ -2312,6 +2313,10 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
         apply_abshode_sellers_payload(db, result or {})
         return
 
+    # Existence check for app registration. The caller reads result_json.
+    if job.ref_type == MOSHTARI_LOOKUP_REF:
+        return
+
     if job.ref_type == "hedge-delete" or (getattr(job, "method", None) == "DoDeleteSanad"):
         logger.info(
             "[tahesab] DoDeleteSanad ok ref=%s deleted=%s",
@@ -2411,6 +2416,15 @@ def _moshtari_codes_from_payload(data: Any) -> list[int]:
         seen.add(n)
         codes.append(n)
     return codes
+
+
+def payload_has_moshtari_code(data: Any, code: int) -> bool:
+    """True when a DoListMoshtari body includes this customer code."""
+    try:
+        n = int(code)
+    except (TypeError, ValueError):
+        return False
+    return n > 0 and n in _moshtari_codes_from_payload(data)
 
 
 def lookup_moshtari_by_phone(tel: str) -> int | None:

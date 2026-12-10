@@ -69,6 +69,15 @@ def test_db_guard_allows_test_blocks_main():
     assert ok is False
 
 
+def test_payload_has_moshtari_code():
+    assert tahesab.payload_has_moshtari_code(
+        {"DoListMoshtari": [{"Code": 1500, "Name": "ali"}]},
+        1500,
+    )
+    assert not tahesab.payload_has_moshtari_code({"ERROR": "هیچ رکوردی یافت نشد"}, 1500)
+    assert not tahesab.payload_has_moshtari_code([{"Code": 12}], 1500)
+
+
 def test_opening_balance_splits_opposite_signs():
     same = tahesab.opening_balance_legs(1.5, 1000)
     assert same == [{"is_bedehi_or_talab": 0, "vazn": 1.5, "toman": 1000.0}]
