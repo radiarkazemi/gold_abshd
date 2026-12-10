@@ -2,10 +2,11 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  /* Sit above the customer and admin bottom navs, which are fixed at the bottom. */
+  bottom: calc(76px + env(safe-area-inset-bottom, 0px));
   z-index: 10000;
   width: 100%;
-  padding: 0 12px calc(14px + env(safe-area-inset-bottom, 0px));
+  padding: 0 12px 8px;
   pointer-events: none;
   box-sizing: border-box;
 }

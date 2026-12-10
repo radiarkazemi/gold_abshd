@@ -15,6 +15,28 @@ export function signalAppUpdateAvailable(build) {
   }
 }
 
+export async function applyAppUpdateNow(build) {
+  if (build) {
+    try {
+      sessionStorage.setItem(APPLIED_UPDATE_KEY, build);
+    } catch {
+      /* ignore */
+    }
+  }
+  try {
+    await withTimeout(clearAssetCaches(), 2500);
+  } catch {
+    /* still reload */
+  }
+  try {
+    const url = new URL(window.location.href);
+    url.searchParams.set("_upd", String(Date.now()));
+    window.location.replace(url.toString());
+  } catch {
+    window.location.reload();
+  }
+}
+
 async function clearAssetCaches() {
   if (typeof caches !== "undefined") {
     const keys = await caches.keys();
@@ -97,38 +119,19 @@ export default function UpdatePrompt() {
   const applyUpdate = useCallback(async () => {
     if (busy) return;
     setBusy(true);
-    try {
-      let build = remoteBuild;
-      if (!build) {
-        try {
-          const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" });
-          if (res.ok) {
-            const data = await res.json();
-            build = data?.build || null;
-          }
-        } catch {
-          /* ignore */
+    let build = remoteBuild;
+    if (!build) {
+      try {
+        const res = await fetch(`/version.json?_=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          const data = await res.json();
+          build = data?.build || null;
         }
+      } catch {
+        /* ignore */
       }
-      if (build) {
-        try {
-          sessionStorage.setItem(APPLIED_UPDATE_KEY, build);
-        } catch {
-          /* ignore */
-        }
-      }
-      await withTimeout(clearAssetCaches(), 2500);
-    } catch {
-      /* still reload */
     }
-    // Cache-bust navigation so HTML/JS aren't served from a sticky browser cache.
-    try {
-      const url = new URL(window.location.href);
-      url.searchParams.set("_upd", String(Date.now()));
-      window.location.replace(url.toString());
-    } catch {
-      window.location.reload();
-    }
+    await applyAppUpdateNow(build);
   }, [busy, remoteBuild]);
 
   if (!visible) return null;

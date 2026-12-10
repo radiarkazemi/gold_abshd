@@ -16,19 +16,34 @@ async function announceAppUpdate() {
       /* ignore */
     }
   }
-  try {
-    await self.registration.showNotification("نسخه جدید آماده است", {
-      body: "برای دیدن تغییرات، بروزرسانی را بزنید",
-      dir: "rtl",
-      lang: "fa",
-      tag: "app-update",
-      renotify: true,
-      requireInteraction: true,
-      data: { kind: "app_update", url: `/?_upd=${Date.now()}` },
-      actions: [{ action: "update", title: "بروزرسانی" }],
-    });
-  } catch {
-    /* Notification permission is optional; the in-app bar still shows. */
+  const stamp = Date.now();
+  const notices = [
+    {
+      title: "نسخه جدید اپ مشتری",
+      tag: "app-update-client",
+      url: `/?_upd=${stamp}`,
+    },
+    {
+      title: "نسخه جدید پنل مدیریت",
+      tag: "app-update-admin",
+      url: `/admin-hs-panel/?_upd=${stamp}`,
+    },
+  ];
+  for (const notice of notices) {
+    try {
+      await self.registration.showNotification(notice.title, {
+        body: "برای دیدن تغییرات، بروزرسانی را بزنید",
+        dir: "rtl",
+        lang: "fa",
+        tag: notice.tag,
+        renotify: true,
+        requireInteraction: true,
+        data: { kind: "app_update", url: notice.url },
+        actions: [{ action: "update", title: "بروزرسانی" }],
+      });
+    } catch {
+      /* Notification permission is optional; the in-app bar still shows. */
+    }
   }
 }
 
@@ -252,11 +267,18 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const data = event.notification.data || {};
   if (data.kind === "app_update" || action === "update") {
+    const raw = data.url || "/";
     event.waitUntil((async () => {
-      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
-      const admin = all.find((client) => (client.url || "").includes("/admin"));
-      const dest = new URL(admin ? "/admin-hs-panel/" : "/", self.location.origin);
+      const dest = new URL(raw, self.location.origin);
       dest.searchParams.set("_upd", String(Date.now()));
+      const all = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      for (const client of all) {
+        try {
+          client.postMessage({ type: "APPLY_APP_UPDATE", url: dest.href });
+        } catch {
+          /* ignore */
+        }
+      }
       await openFreshWindow(dest.href);
     })());
     return;

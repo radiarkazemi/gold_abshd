@@ -5,7 +5,7 @@ import App from "./App.jsx";
 import { APP_BUILD_V, BRAND_V } from "./brandAssets.js";
 import { applyAdminPwaManifest, isAdminPanelPath, ADMIN_PANEL_SCOPE } from "./utils/adminManifest.js";
 
-import { signalAppUpdateAvailable, APPLIED_UPDATE_KEY } from "./components/UpdatePrompt.jsx";
+import { signalAppUpdateAvailable, applyAppUpdateNow, APPLIED_UPDATE_KEY } from "./components/UpdatePrompt.jsx";
 
 // Admin PWA: swap manifest/title before React mounts (Safari reads head early).
 // Keep a trailing slash so the URL stays inside scope /admin-hs-panel/.
@@ -101,6 +101,17 @@ if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
       if (event.data?.type === "APP_UPDATE_AVAILABLE") {
         signalAppUpdateAvailable(event.data.build);
       }
+      if (event.data?.type === "APPLY_APP_UPDATE") {
+        try {
+          const url = new URL(event.data.url || window.location.href);
+          const here = window.location.pathname.includes("/admin");
+          const there = url.pathname.includes("/admin");
+          if (here !== there) return;
+        } catch {
+          /* reload this app anyway */
+        }
+        applyAppUpdateNow(event.data.build);
+      }
     });
   });
 }
@@ -134,10 +145,12 @@ if (typeof window !== "undefined") {
     }
   }
   setTimeout(checkForDeploy, 500);
-  setInterval(checkForDeploy, 30_000);
+  setInterval(checkForDeploy, 20_000);
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") checkForDeploy();
   });
+  window.addEventListener("focus", checkForDeploy);
+  window.addEventListener("pageshow", checkForDeploy);
 }
 
 createRoot(document.getElementById("root")).render(
