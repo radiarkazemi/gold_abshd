@@ -539,12 +539,50 @@
 .user-detail {
   width: 100%;
   max-width: 460px;
-  max-height: 88vh;
+  max-height: calc(100dvh - 16px - env(safe-area-inset-bottom));
   overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   background: var(--surface);
   border: 1px solid var(--hairline);
   border-radius: 22px 22px 0 0;
-  padding: 14px 22px 30px;
+  padding: 14px 22px calc(22px + env(safe-area-inset-bottom));
+  animation: userDetailIn 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes userDetailIn {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.user-expiry__who {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.user-expiry__note {
+  margin: 0 0 14px;
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-muted);
+}
+
+.user-expiry .jalali-cal__trigger {
+  font-size: 16px;
+  padding: 12px 14px;
+}
+
+.user-expiry .jalali-cal__popup {
+  position: fixed;
+  left: 50%;
+  right: auto;
+  top: max(12px, calc(50dvh - 170px));
+  bottom: auto;
+  transform: translateX(-50%);
+  width: min(280px, calc(100vw - 32px));
+  z-index: 90;
 }
 
 @media (min-width: 640px) {

@@ -8,13 +8,14 @@ import {
   deleteUserTransaction,
   setUserBlocked,
   setUserTradingBanned,
-  updateUserAdmin,
+  setUserRegistrationExpiry,
   deleteUserAdmin,
   revokeUserDeviceAdmin,
-  fetchRoles,
 } from "../api";
 import { formatCashStatus, formatGoldStatus } from "../utils/balanceFormat";
 import FormattedNumberInput from "../components/FormattedNumberInput";
+import JalaliDateInput from "../components/JalaliDateInput";
+import "../components/JalaliDateInput.css";
 import TermsSignaturesReportModal from "../components/TermsSignaturesReportModal";
 import "../components/TermsSignaturesReportModal.css";
 
@@ -209,80 +210,63 @@ function EditableTxnRow({ userId, txn, busy, onChanged }) {
   );
 }
 
-function EditUserForm({ detail, roles, onSaved, onCancel }) {
-  const [fullName, setFullName] = useState(detail.full_name || "");
-  const [roleId, setRoleId] = useState(detail.role?.id || "");
-  const [nationalId, setNationalId] = useState(detail.national_id || "");
-  const [notes, setNotes] = useState(detail.notes || "");
-  const [referrer, setReferrer] = useState(detail.referrer || "");
-  const [maxDevices, setMaxDevices] = useState(detail.max_devices || 1);
+function tehranDay(iso) {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tehran",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+function EditUserExpiry({ detail, onSaved, onCancel }) {
+  const [day, setDay] = useState(tehranDay(detail.registration_key?.expires_at));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const hasKey = !!detail.registration_key;
 
   async function handleSave(e) {
     e.preventDefault();
-    setError("");
+    if (!day) {
+      setError("تاریخ انقضا را انتخاب کنید");
+      return;
+    }
     setSaving(true);
+    setError("");
     try {
-      await updateUserAdmin(detail.id, {
-        fullName,
-        roleId,
-        nationalId,
-        notes,
-        referrer,
-        maxDevices: Number(maxDevices) || 1,
-      });
+      await setUserRegistrationExpiry(detail.id, day);
       onSaved();
     } catch (err) {
-      setError(err.message || "خطا در ذخیره تغییرات");
+      setError(err.message || "خطا در ذخیره تاریخ انقضا");
     } finally {
       setSaving(false);
     }
   }
 
   return (
-    <form className="adjust-form" onSubmit={handleSave}>
-      <h3 className="adjust-form__title">ویرایش اطلاعات کاربر</h3>
-      <label className="field">
-        <span className="field__label">نام و نام خانوادگی</span>
-        <input className="field__input" value={fullName} onChange={(e) => setFullName(e.target.value)} />
-      </label>
-      <label className="field">
-        <span className="field__label">دسته‌بندی</span>
-        <select className="field__input" value={roleId} onChange={(e) => setRoleId(e.target.value)}>
-          {roles.map((r) => (
-            <option key={r.id} value={r.id}>{r.name}</option>
-          ))}
-        </select>
-      </label>
-      <label className="field">
-        <span className="field__label">کد ملی</span>
-        <input className="field__input" value={nationalId} onChange={(e) => setNationalId(e.target.value)} dir="ltr" />
-      </label>
-      <label className="field">
-        <span className="field__label">یادداشت</span>
-        <textarea className="field__textarea" rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
-      </label>
-      <label className="field">
-        <span className="field__label">معرف</span>
-        <input className="field__input" value={referrer} onChange={(e) => setReferrer(e.target.value)} />
-      </label>
-      <label className="field">
-        <span className="field__label">تعداد دستگاه مجاز</span>
-        <input
-          type="number"
-          className="field__input"
-          value={maxDevices}
-          onChange={(e) => setMaxDevices(e.target.value)}
-          min={1}
-          max={20}
-        />
-      </label>
+    <form className="adjust-form user-expiry" onSubmit={handleSave}>
+      <h3 className="adjust-form__title">تاریخ انقضای کد ثبت‌نام</h3>
+      <p className="user-expiry__who">
+        {detail.full_name || "بدون نام"}
+        <span> #{detail.user_code}</span>
+      </p>
+      <p className="user-expiry__note">فقط تاریخ انقضای کد ثبت‌نام از اپ عوض می‌شود.</p>
+      {hasKey ? (
+        <label className="field">
+          <span className="field__label">تاریخ انقضا</span>
+          <JalaliDateInput value={day} onChange={setDay} />
+        </label>
+      ) : (
+        <p className="myorders__empty">کد ثبت‌نامی برای این کاربر نیست.</p>
+      )}
       {error && <p className="field__error">{error}</p>}
       <div className="modal-actions">
         <button type="button" className="modal-btn modal-btn--ghost" onClick={onCancel}>انصراف</button>
-        <button type="submit" className="modal-btn modal-btn--buy" disabled={saving}>
-          {saving ? "در حال ذخیره…" : "ذخیره تغییرات"}
+        <button type="submit" className="modal-btn modal-btn--buy" disabled={saving || !hasKey}>
+          {saving ? "در حال ذخیره…" : "ذخیره تاریخ"}
         </button>
       </div>
     </form>
@@ -291,7 +275,6 @@ function EditUserForm({ detail, roles, onSaved, onCancel }) {
 
 function UserDetail({ userId, onClose, onChanged }) {
   const [detail, setDetail] = useState(null);
-  const [roles, setRoles] = useState([]);
   const [loading, setLoading] = useState(true);
   const [editing, setEditing] = useState(false);
   const [goldChange, setGoldChange] = useState("");
@@ -311,7 +294,6 @@ function UserDetail({ userId, onClose, onChanged }) {
 
   useEffect(() => {
     reload();
-    fetchRoles().then(setRoles).catch(console.error);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
@@ -404,9 +386,8 @@ function UserDetail({ userId, onClose, onChanged }) {
         {loading || !detail ? (
           <p className="myorders__empty">در حال بارگذاری…</p>
         ) : editing ? (
-          <EditUserForm
+          <EditUserExpiry
             detail={detail}
-            roles={roles}
             onSaved={() => { setEditing(false); reload(); onChanged?.(); }}
             onCancel={() => setEditing(false)}
           />
@@ -427,7 +408,7 @@ function UserDetail({ userId, onClose, onChanged }) {
                 {detail.referrer && <div className="user-detail__joined">معرف: {detail.referrer}</div>}
               </div>
               <div className="user-detail__actions">
-                <button className="user-detail__edit-btn" onClick={() => setEditing(true)}>ویرایش</button>
+                <button className="user-detail__edit-btn" onClick={() => setEditing(true)}>تاریخ انقضا</button>
                 <button
                   className={detail.is_trading_banned ? "user-detail__block-btn is-blocked" : "user-detail__block-btn"}
                   onClick={handleToggleTradingBan}

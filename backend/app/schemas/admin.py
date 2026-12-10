@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from datetime import datetime
+from datetime import date, datetime
 from typing import Optional
 
 from app.schemas.order import OrderOut
@@ -123,13 +123,12 @@ class AdminTahesabLookupOut(BaseModel):
     has_balance: bool = False
 
 
-class AdminUpdateUserIn(BaseModel):
-    full_name: Optional[str] = None
-    role_id: Optional[str] = None
-    national_id: Optional[str] = None
-    notes: Optional[str] = None
-    referrer: Optional[str] = None
-    max_devices: Optional[int] = None
+class UserExpiryIn(BaseModel):
+    expires_on: date
+
+
+class UserExpiryOut(BaseModel):
+    expires_at: datetime
 
 
 class PhoneOrderCreateIn(BaseModel):
