@@ -70,6 +70,7 @@ def test_agent_is_final_shop_and_waits_for_tahesab():
     assert "Install-BridgeAutostart" in script
     assert "TEST books only" not in script
     assert '$TargetLabel -eq "TEST"' in script
+    assert "Refusing duplicate customer code" in script
 
 
 def test_db_guard_allows_test_blocks_main():
@@ -886,8 +887,32 @@ def test_sync_user_bridge_queues_without_direct_lookup(mock_lookup, mock_create)
 
 @patch("app.services.tahesab.lookup_existing_moshtari", return_value=None)
 @patch("app.services.tahesab.call_method_direct")
-def test_process_outbox_links_duplicate_via_preferred_code(mock_direct, mock_lookup):
+def test_process_outbox_refuses_duplicate_customer_code(mock_direct, mock_lookup):
     mock_direct.return_value = {"ERROR": "کد مشتری تکراری می باشد."}
+    db = MagicMock()
+    job = SimpleNamespace(
+        id="j1",
+        method="DoNewMoshtari",
+        params_json='["پوشش از تهران","g","09120001122","","1","","",-1,1032,0]',
+        ref_type="user",
+        ref_id="u1",
+        attempts=0,
+        status="pending",
+        last_error=None,
+        result_json=None,
+    )
+    with patch("app.services.tahesab.apply_bridge_result") as apply:
+        status = tahesab.process_outbox_job(db, job)
+    assert status == "error"
+    apply.assert_not_called()
+    mock_lookup.assert_not_called()
+    assert job.status == "error"
+
+
+@patch("app.services.tahesab.lookup_existing_moshtari", return_value=88)
+@patch("app.services.tahesab.call_method_direct")
+def test_process_outbox_links_duplicate_phone(mock_direct, mock_lookup):
+    mock_direct.return_value = {"ERROR": "تلفن تکراری است"}
     db = MagicMock()
     job = SimpleNamespace(
         id="j1",
@@ -904,18 +929,76 @@ def test_process_outbox_links_duplicate_via_preferred_code(mock_direct, mock_loo
         status = tahesab.process_outbox_job(db, job)
     assert status == "done"
     apply.assert_called_once()
-    assert apply.call_args[0][2]["OK"] == 1025
+    assert apply.call_args[0][2]["OK"] == 88
     assert apply.call_args[0][2]["linked"] is True
 
 
-def test_resolve_duplicate_prefers_phone_then_code():
+def test_resolve_duplicate_uses_phone_not_taken_code():
     with patch("app.services.tahesab.lookup_existing_moshtari", return_value=88) as lookup:
         code = tahesab.resolve_duplicate_moshtari(
             ["n", "g", "0912", "", "1", "", "", -1, 1025, 0]
         )
     assert code == 88
     assert lookup.call_args.kwargs["tel"] == "0912"
-    assert lookup.call_args.kwargs["preferred_code"] == 1025
+    assert "preferred_code" not in lookup.call_args.kwargs
+
+
+def test_same_code_rejects_a_different_person():
+    identity = tahesab.moshtari_identity(
+        {"DoListMoshtari": [{"Code": 1032, "Name": "احمد رضایی", "GoroupName": "آبشده فروشان"}]},
+        1032,
+    )
+    assert identity["name"] == "احمد رضایی"
+    assert identity["group_name"] == "آبشده فروشان"
+    assert tahesab.names_are_same_customer("احمد  رضایی", "احمد رضایی")
+    conflict = tahesab.other_person_on_code("پوشش از تهران", identity)
+    assert conflict and "1032" in conflict and "احمد رضایی" in conflict
+    assert tahesab.other_person_on_code("احمد رضایی", identity) is None
+    assert "کد دیگری" in tahesab.code_taken_message(identity)
+
+
+def _apply_one_group(code: int, group: str, old_role: str):
+    user = SimpleNamespace(tahesab_moshtari_id=code, user_code=str(code), role_id=old_role)
+    roles = []
+
+    class FakeQuery:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            return list(self.rows)
+
+    class FakeDB:
+        def query(self, model):
+            if getattr(model, "__name__", "") == "User":
+                return FakeQuery([user])
+            return FakeQuery(roles)
+
+        def add(self, obj):
+            if obj.__class__.__name__ == "Role" and obj not in roles:
+                roles.append(obj)
+
+        def flush(self):
+            return None
+
+        def commit(self):
+            return None
+
+    updated = tahesab.apply_customer_groups(
+        FakeDB(),
+        {"DoListMoshtari": [{"Code": code, "Name": "x", "GoroupName": group}]},
+    )
+    return updated, user.role_id, [role.name for role in roles]
+
+
+def test_customer_list_updates_abshode_and_other_groups():
+    seller_n, seller_role, seller_names = _apply_one_group(1032, "آبشده فروشان", "old-seller")
+    buyer_n, buyer_role, buyer_names = _apply_one_group(2001, "خریدار آبشده", "old-buyer")
+    assert seller_n == 1 and seller_role != "old-seller" and seller_names == ["آبشده فروشان"]
+    assert buyer_n == 1 and buyer_role != "old-buyer" and buyer_names == ["خریدار آبشده"]
 
 
 @patch("app.services.tahesab.sync_unsynced_users_to_tahesab", return_value=2)

@@ -521,6 +521,11 @@ function Ack-Bridge([string]$Id, [bool]$Ok, $Result, [string]$ErrorText, [bool]$
 }}
 
 function Resolve-DuplicateMoshtari($Params, [string]$ErrText) {{
+  # A customer code already belongs to one person. Do not attach a new name to it.
+  if ($ErrText -match "کد.*تکراری") {{
+    Write-Host "  Refusing duplicate customer code"
+    return $null
+  }}
   # DoListMoshtari by phone: {{"DoListMoshtari":[912...]}}
   $tel = ""
   if ($Params -and $Params.Count -ge 3) {{ $tel = [string]$Params[2] }}
@@ -551,16 +556,6 @@ function Resolve-DuplicateMoshtari($Params, [string]$ErrText) {{
     }} catch {{
       Write-Host "  lookup try $c failed: $_"
     }}
-  }}
-  # Tahesab already has this phone — use the code we asked to create.
-  if ($Params -and $Params.Count -ge 9) {{
-    try {{
-      $pref = [int]$Params[8]
-      if ($pref -gt 0) {{
-        Write-Host "  Linked requested moshtari Code=$pref (duplicate phone, list lookup skipped)"
-        return @{{ OK = $pref; linked = $true; note = $ErrText }}
-      }}
-    }} catch {{}}
   }}
   return $null
 }}

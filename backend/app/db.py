@@ -108,6 +108,22 @@ def _patch_users_table():
     with engine.connect() as conn:
         for stmt in statements:
             conn.execute(text(stmt))
+        duplicate = conn.execute(text(
+            "SELECT tahesab_moshtari_id FROM users "
+            "WHERE tahesab_moshtari_id IS NOT NULL "
+            "GROUP BY tahesab_moshtari_id HAVING COUNT(*) > 1 LIMIT 1"
+        )).first()
+        if duplicate is None:
+            conn.execute(text(
+                "CREATE UNIQUE INDEX IF NOT EXISTS uq_users_tahesab_moshtari_id "
+                "ON users (tahesab_moshtari_id) "
+                "WHERE tahesab_moshtari_id IS NOT NULL"
+            ))
+        else:
+            print(
+                "[db] skipped unique tahesab code index; code "
+                f"{duplicate[0]} is already on more than one user"
+            )
         conn.commit()
 
 
