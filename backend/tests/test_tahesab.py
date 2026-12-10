@@ -56,6 +56,22 @@ def test_direct_target_rejects_loopback():
     assert tahesab.is_direct_target_ready() is True
 
 
+def test_agent_is_final_shop_and_waits_for_tahesab():
+    from app.routers.tahesab_bridge import bridge_agent_bat, bridge_agent_script
+
+    bat = bridge_agent_bat().body.decode("utf-8")
+    assert "FINAL SHOP" in bat
+    assert "TEST DB ONLY" not in bat
+    assert "when Tahesab opens" in bat
+
+    script = bridge_agent_script().body.decode("utf-8")
+    assert "final shop books" in script
+    assert "Test-TahesabReady" in script
+    assert "Install-BridgeAutostart" in script
+    assert "TEST books only" not in script
+    assert '$TargetLabel -eq "TEST"' in script
+
+
 def test_db_guard_allows_test_blocks_main():
     tahesab.settings.TAHESAB_DBNAME = "DB"
     tahesab.settings.TAHESAB_ALLOWED_DBNAMES = "db"

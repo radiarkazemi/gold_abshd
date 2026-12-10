@@ -2926,7 +2926,7 @@ def normalize_dbname(name: str | None) -> str:
 
 def assert_target_db_allowed(health_dbname: str | None) -> tuple[bool, str]:
     """
-    Guard: only write to the configured TEST database.
+    Guard: only write to the final shop database.
     Uses CheckHealth's DBName (what Tahesab actually opened).
     """
     got = normalize_dbname(health_dbname)
@@ -2935,8 +2935,8 @@ def assert_target_db_allowed(health_dbname: str | None) -> tuple[bool, str]:
 
     if got in settings.TAHESAB_BLOCKED_DBNAMES_SET:
         return False, (
-            f"DBName={health_dbname!r} is blocked (main/production). "
-            f"Refusing to write. Use the TEST Tahesab API only."
+            f"DBName={health_dbname!r} is blocked. "
+            f"Refusing to write. Open the final shop books."
         )
 
     allowed = settings.TAHESAB_ALLOWED_DBNAMES_SET
