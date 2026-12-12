@@ -2,14 +2,14 @@
 Expert desk: live open-order board + Tehran melted-gold dealer hedges.
 
 Buy/sell cards (گرم۱۸) show PENDING (waiting) orders only.
-مانده برای تهران nets the Tehran calendar day (Asia/Tehran midnight):
-  - PENDING (live countdown) + ACCEPTED today (rejected never count)
+مانده برای تهران nets ACCEPTED orders from the Tehran calendar day
+(Asia/Tehran midnight). A waiting order does not move this balance
+until it is submitted.
+  - ACCEPTED today only (pending and rejected never count)
   - Customer BUY  → cover by buying from Tehran
   - Customer SELL → cover by selling to Tehran
-  - Accepting a buy still offsets a pending sell (e.g. 20 accepted buy +
-    30 pending sell → 10g مانده فروش به تهران)
-  - When nothing is left open and Tehran hedges cover the remainder, all
-    cards read 0.
+  - When nothing is left open and Tehran hedges cover the remainder, the
+    balance reads 0.
   - Yesterday's accepted weight does NOT carry into today's مانده after
     Tehran midnight (use گزارش روزهای قبل for prior days).
 
@@ -260,11 +260,9 @@ def get_desk(db: Session) -> dict:
     pending_buy_bucket = _side_bucket(pending_buy)
     pending_sell_bucket = _side_bucket(pending_sell)
 
-    # Tehran remainder: pending + accepted *today* still net against each other.
-    desk_buy = pending_buy + accepted_buy
-    desk_sell = pending_sell + accepted_sell
-    desk_buy_bucket = _side_bucket(desk_buy)
-    desk_sell_bucket = _side_bucket(desk_sell)
+    # Tehran remainder moves only after a transaction is submitted.
+    desk_buy_bucket = _side_bucket(accepted_buy)
+    desk_sell_bucket = _side_bucket(accepted_sell)
 
     hedges = _hedges_today(db)
     free_buy = sum(

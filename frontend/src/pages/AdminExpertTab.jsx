@@ -16,7 +16,6 @@ import ExpertTehranLedger from "../components/ExpertTehranLedger";
 import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
-import { orderPriceChangeLabel } from "../utils/orderPriceChange";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -158,22 +157,20 @@ function CompactOrderCard({
   onDecide,
   onExpire,
   onAssign,
-  liveCards,
   botHeld,
 }) {
   const openHedge = Math.max(0, Number(order.open_hedge_weight ?? orderGoldWeight(order)));
   const uncovered = openHedge > 1e-6;
-  const priceMove = orderPriceChangeLabel(order, liveCards);
   const held = Boolean(botHeld);
   return (
     <article
-      className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held || priceMove ? " expert-card--held" : ""}`}
+      className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held ? " expert-card--held" : ""}`}
     >
       <header className="expert-card__head">
         <span className={`expert-card__badge expert-card__badge--${order.side}`}>
           {SIDE_LABEL[order.side]}
         </span>
-        {(held || priceMove) && (
+        {held && (
           <span className="expert-pill expert-pill--held">کنار گذاشته — تغییر مظنه</span>
         )}
         <div className="expert-card__meta">
@@ -711,8 +708,8 @@ export default function AdminExpertTab({ refreshSignal }) {
       <div className="expert-explanation">
         <Icon name="alert" />
         <p>
-          کارت خرید/فروش فقط <b>در انتظار</b> را نشان می‌دهد. مانده، تمام خرید و فروش تأییدشده امروز را
-          هم تهاتر می‌کند. پس از پوشش تهران، مانده صفر می‌شود.
+          کارت خرید/فروش فقط <b>در انتظار</b> را نشان می‌دهد. مانده پوشش تهران فقط بعد از تایید
+          معامله تغییر می‌کند. پس از پوشش تهران، مانده صفر می‌شود.
         </p>
         <details>
           <summary>توضیح بیشتر</summary>
@@ -788,7 +785,6 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onDecide={handleDecide}
                   onExpire={handleExpire}
                   onAssign={handleAssign}
-                  liveCards={liveCards}
                   botHeld={heldIds.has(o.id)}
                 />
               ))
@@ -822,7 +818,6 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onDecide={handleDecide}
                   onExpire={handleExpire}
                   onAssign={handleAssign}
-                  liveCards={liveCards}
                   botHeld={heldIds.has(o.id)}
                 />
               ))

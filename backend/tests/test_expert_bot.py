@@ -9,8 +9,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services import expert_bot
 
 
-def _row(oid, side, weight, price_status="ok"):
-    return {"id": oid, "side": side, "weight": weight, "price_status": price_status}
+def _row(oid, side, weight, price_status="ok", quote=100_000_000):
+    return {
+        "id": oid,
+        "side": side,
+        "weight": weight,
+        "price_status": price_status,
+        "quote": quote,
+    }
 
 
 def test_example_nets_50g_buy_against_43g_of_sells():
@@ -46,14 +52,15 @@ def test_example_nets_50g_buy_against_43g_of_sells():
 def test_price_change_is_left_for_a_person_and_drops_out_of_the_net():
     plan = expert_bot.plan_tick(
         [
-            _row("b1", "buy", 50),
-            _row("s1", "sell", 20),
-            _row("s2", "sell", 15),
-            _row("s3", "sell", 8, "changed"),
-        ]
+            _row("b1", "buy", 50, quote=111_020_000),
+            _row("s1", "sell", 20, quote=110_900_000),
+            _row("s2", "sell", 15, quote=110_900_000),
+            _row("s3", "sell", 8, quote=110_700_000),
+        ],
+        spread=120_000,
     )
     assert {r["id"] for r in plan["accept"]} == {"b1", "s1", "s2"}
-    assert [r["id"] for r in plan["held"]] == ["s3"]
+    assert [r["id"] for r in plan["waiting"]] == ["s3"]
     weight, direction = expert_bot.net_overlap(50, 35)
     assert direction == "buy_from_tehran"
     assert abs(weight - 15) < 1e-9
@@ -64,8 +71,9 @@ def test_price_change_is_left_for_a_person_and_drops_out_of_the_net():
         overlap_weight=weight,
         overlap_direction=direction,
         matched=35,
+        waiting=plan["waiting"],
     )
-    assert "کنار گذاشته" in text
+    assert "قیمت دیگر" in text
 
 
 def test_unknown_quote_is_held():
@@ -95,54 +103,31 @@ def test_one_side_does_not_accept():
     assert "تایید نمی‌کند" in text
 
 
-def test_customer_buy_is_taken_from_an_open_tehran_sale():
+def test_lone_order_is_not_submitted_against_open_tehran():
     plan = expert_bot.plan_tick(
-        [_row("b1", "buy", 10)],
-        tehran_weight=15,
-        tehran_direction="sell_to_tehran",
-    )
-    assert plan["from_tehran"] is True
-    assert [r["id"] for r in plan["accept"]] == ["b1"]
-    text = expert_bot.build_message(
-        accepted=plan["accept"],
-        held=[],
-        skipped_reason=None,
-        overlap_weight=5,
-        overlap_direction="sell_to_tehran",
-        matched=10,
-        from_tehran=True,
-    )
-    assert "از مانده باز تهران کم شد" in text
-    assert "فروش به آبشده تهران" in text
-
-
-def test_buy_larger_than_the_tehran_sale_stays_pending():
-    plan = expert_bot.plan_tick(
-        [_row("b1", "buy", 20)],
+        [_row("b1", "buy", 10, quote=111_020_000)],
+        spread=120_000,
         tehran_weight=15,
         tehran_direction="sell_to_tehran",
     )
     assert plan["accept"] == []
-    assert plan["skipped_reason"] == "larger_than_tehran"
+    assert plan["from_tehran"] is False
+    assert plan["skipped_reason"] == "one_side"
+    assert [r["id"] for r in plan["waiting"]] == ["b1"]
 
 
-def test_two_buys_fill_the_tehran_sale_until_it_is_used_up():
+def test_different_price_waits_for_the_reverse_side():
+    """A buy at another مظنه is not submitted with a sell from the earlier price."""
     plan = expert_bot.plan_tick(
-        [_row("b1", "buy", 10), _row("b2", "buy", 8)],
-        tehran_weight=15,
-        tehran_direction="sell_to_tehran",
+        [
+            _row("taha", "buy", 26, quote=111_020_000),
+            _row("sasi", "sell", 10, quote=110_900_000),
+            _row("mohammad_later", "buy", 8, quote=111_180_000),
+        ],
+        spread=120_000,
     )
-    assert [r["id"] for r in plan["accept"]] == ["b1"]
-
-
-def test_customer_sell_is_taken_from_an_open_tehran_purchase():
-    plan = expert_bot.plan_tick(
-        [_row("s1", "sell", 10)],
-        tehran_weight=15,
-        tehran_direction="buy_from_tehran",
-    )
-    assert [r["id"] for r in plan["accept"]] == ["s1"]
-    assert plan["from_tehran"] is True
+    assert {r["id"] for r in plan["accept"]} == {"taha", "sasi"}
+    assert [r["id"] for r in plan["waiting"]] == ["mohammad_later"]
 
 
 def test_same_direction_order_does_not_increase_the_tehran_overlap():
@@ -155,9 +140,9 @@ def test_same_direction_order_does_not_increase_the_tehran_overlap():
     assert plan["skipped_reason"] == "one_side"
 
 
-def test_moved_quote_is_not_taken_from_tehran():
+def test_unknown_quote_is_not_submitted_against_tehran():
     plan = expert_bot.plan_tick(
-        [_row("b1", "buy", 10, "changed")],
+        [_row("b1", "buy", 10, "unknown", quote=None)],
         tehran_weight=15,
         tehran_direction="sell_to_tehran",
     )
@@ -220,10 +205,11 @@ def test_known_buy_and_sell_spread_is_the_same_quote():
 
     plan = expert_bot.plan_tick(
         [
-            _row("taha", "buy", 26),
-            _row("sasi", "sell", 10),
-            _row("mohammad", "buy", 8),
-        ]
+            _row("taha", "buy", 26, quote=111_020_000),
+            _row("sasi", "sell", 10, quote=110_900_000),
+            _row("mohammad", "buy", 8, quote=111_020_000),
+        ],
+        spread=120_000,
     )
     assert {r["id"] for r in plan["accept"]} == {"taha", "sasi", "mohammad"}
     assert plan["held"] == []
