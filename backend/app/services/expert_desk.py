@@ -105,6 +105,16 @@ def update_dealer(
     return row
 
 
+def _bot_state(db: Session) -> dict:
+    try:
+        from app.services.expert_bot import public_state
+
+        return public_state(db)
+    except Exception:
+        logger.exception("[expert] bot state failed")
+        return {"enabled": False, "message": "", "history": [], "held_price": [], "accepted": []}
+
+
 def _tehran_today_bounds_utc_naive() -> tuple[datetime, datetime]:
     """Inclusive start / exclusive end of Tehran *today*, as naive UTC."""
     local_today = datetime.now(TEHRAN_TZ).date()
@@ -368,6 +378,7 @@ def get_desk(db: Session) -> dict:
         "abshode_sellers_group": getattr(
             tahesab.settings, "TAHESAB_ABSHODE_SELLERS_GROUP", "آبشده فروش"
         ),
+        "bot": _bot_state(db),
     }
 
 

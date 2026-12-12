@@ -126,6 +126,38 @@ class ExpertDeskTotals(BaseModel):
     uncovered_pending: ExpertUncoveredPending = ExpertUncoveredPending()
 
 
+class ExpertBotOrderBrief(BaseModel):
+    id: str
+    side: str
+    weight_gram18: float = 0.0
+    customer_name: Optional[str] = None
+    customer_code: Optional[str] = None
+    reason: Optional[str] = None
+    submitted_price: Optional[float] = None
+    live_price: Optional[float] = None
+
+
+class ExpertBotOverlap(BaseModel):
+    weight_gram18: float = 0.0
+    direction: str = "balanced"  # balanced | sell_to_tehran | buy_from_tehran
+
+
+class ExpertBotState(BaseModel):
+    enabled: bool = False
+    ran_at: Optional[datetime] = None
+    skipped_reason: Optional[str] = None
+    message: str = ""
+    matched_weight: float = 0.0
+    overlap: ExpertBotOverlap = ExpertBotOverlap()
+    accepted: list[ExpertBotOrderBrief] = []
+    held_price: list[ExpertBotOrderBrief] = []
+    history: list[str] = []
+
+
+class ExpertBotToggleIn(BaseModel):
+    enabled: bool
+
+
 class ExpertDeskOut(BaseModel):
     buy_orders: list[dict]  # pending only — board left column
     sell_orders: list[dict]  # pending only — board right column
@@ -138,6 +170,7 @@ class ExpertDeskOut(BaseModel):
     session_hours: Optional[int] = None  # legacy; desk is calendar-day based now
     dealers_sync: Optional[dict] = None
     abshode_sellers_group: Optional[str] = None
+    bot: ExpertBotState = ExpertBotState()
 
 
 class ExpertDayReportOut(BaseModel):

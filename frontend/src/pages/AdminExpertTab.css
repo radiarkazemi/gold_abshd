@@ -59,6 +59,93 @@
   font-size: 11px;
 }
 
+.expert-bot-toggle {
+  border: 1px solid var(--expert-border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 999px;
+  padding: 8px 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.expert-bot-toggle i {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.expert-bot-toggle.is-on {
+  border-color: color-mix(in srgb, var(--buy) 60%, var(--hairline));
+  background: color-mix(in srgb, var(--buy) 16%, var(--surface));
+  color: var(--expert-green);
+}
+
+.expert-bot-toggle.is-on i {
+  background: var(--expert-green);
+}
+
+.expert-bot-toggle.is-off i {
+  background: var(--sell, #c45c4a);
+}
+
+.expert-bot {
+  border: 1px solid var(--expert-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  margin-bottom: 15px;
+  background: var(--surface);
+}
+
+.expert-bot.is-on {
+  border-color: color-mix(in srgb, var(--buy) 45%, var(--hairline));
+}
+
+.expert-bot__copy strong {
+  display: block;
+  font-size: 13px;
+}
+
+.expert-bot__copy p,
+.expert-bot__message,
+.expert-bot__time {
+  margin: 4px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
+.expert-bot__overlap {
+  margin: 10px 0 0;
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.expert-bot__overlap small {
+  margin-inline-start: 8px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--gold);
+}
+
+.expert-bot__list,
+.expert-bot__history {
+  margin: 8px 0 0;
+  padding-inline-start: 18px;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.expert-bot__history {
+  color: var(--text-muted);
+}
+
 /* ---- market / spot ---- */
 .expert-market {
   background: linear-gradient(100deg, var(--surface-raised), var(--surface));
@@ -516,11 +603,16 @@
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 55%, transparent);
 }
 
+.expert-card--held {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--gold) 70%, transparent);
+}
+
 .expert-card__head {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .expert-card__badge {
@@ -676,6 +768,12 @@
   color: var(--expert-green);
   border-color: var(--buy);
   background: color-mix(in srgb, var(--buy) 12%, transparent);
+}
+
+.expert-pill--held {
+  color: var(--gold-bright, var(--gold));
+  border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline));
+  background: color-mix(in srgb, var(--gold) 14%, transparent);
 }
 
 .expert-assign__row {
@@ -1060,6 +1158,7 @@
   .expert-page-intro {
     align-items: flex-start;
     margin-bottom: 19px;
+    flex-wrap: wrap;
   }
   .expert-page-title {
     font-size: 21px;

@@ -15,8 +15,10 @@ from app.schemas.expert import (
     ExpertHedgeCreateIn,
     ExpertDeskOut,
     ExpertDayReportOut,
+    ExpertBotState,
+    ExpertBotToggleIn,
 )
-from app.services import expert_desk
+from app.services import expert_desk, expert_bot
 
 router = APIRouter(prefix="/api/admin/expert", tags=["admin-expert"])
 
@@ -27,6 +29,16 @@ async def get_expert_desk(
     _admin=Depends(require_permission("expert")),
 ):
     return expert_desk.get_desk(db)
+
+
+@router.post("/bot", response_model=ExpertBotState)
+async def set_expert_bot(
+    payload: ExpertBotToggleIn,
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("expert")),
+):
+    """Turn the desk bot on or off. On runs one pass immediately."""
+    return expert_bot.set_enabled(db, payload.enabled, by=admin.get("username"))
 
 
 @router.get("/tehran-report", response_model=ExpertDayReportOut)

@@ -8,6 +8,7 @@ import {
   syncTehranDealersFromTahesab,
   createExpertHedge,
   deleteExpertHedge,
+  setExpertBotEnabled,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -15,6 +16,7 @@ import ExpertTehranLedger from "../components/ExpertTehranLedger";
 import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
+import { orderPriceChangeLabel } from "../utils/orderPriceChange";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -149,17 +151,22 @@ function DealerAssignInline({ order, dealers, busy, onAssign }) {
   );
 }
 
-function CompactOrderCard({ order, dealers, busyId, onDecide, onExpire, onAssign }) {
+function CompactOrderCard({ order, dealers, busyId, onDecide, onExpire, onAssign, liveCards, botHeld }) {
   const openHedge = Math.max(0, Number(order.open_hedge_weight ?? orderGoldWeight(order)));
   const uncovered = openHedge > 1e-6;
+  const priceMove = orderPriceChangeLabel(order, liveCards);
+  const held = Boolean(botHeld);
   return (
     <article
-      className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}`}
+      className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held || priceMove ? " expert-card--held" : ""}`}
     >
       <header className="expert-card__head">
         <span className={`expert-card__badge expert-card__badge--${order.side}`}>
           {SIDE_LABEL[order.side]}
         </span>
+        {(held || priceMove) && (
+          <span className="expert-pill expert-pill--held">کنار گذاشته — تغییر مظنه</span>
+        )}
         <div className="expert-card__meta">
           <PendingCountdown order={order} onExpire={onExpire} />
           <time>{formatTime(order.created_at)}</time>
@@ -251,6 +258,8 @@ export default function AdminExpertTab({ refreshSignal }) {
   const [reportBusy, setReportBusy] = useState(false);
   const [reportError, setReportError] = useState("");
   const [reportTick, setReportTick] = useState(0);
+  const [liveCards, setLiveCards] = useState([]);
+  const [botBusy, setBotBusy] = useState(false);
   const freeHedgeRef = useRef(null);
 
   const reload = useCallback(() => {
@@ -278,7 +287,11 @@ export default function AdminExpertTab({ refreshSignal }) {
   useEffect(() => {
     function loadPrices() {
       fetchPrice()
-        .then((payload) => setLiveCard(pickPrimaryGoldCard(payload.cards)))
+        .then((payload) => {
+          const cards = payload.cards || [];
+          setLiveCards(cards);
+          setLiveCard(pickPrimaryGoldCard(cards));
+        })
         .catch(() => {});
     }
     loadPrices();
@@ -300,6 +313,19 @@ export default function AdminExpertTab({ refreshSignal }) {
     },
     [reload]
   );
+
+  async function handleBotToggle(enabled) {
+    setBotBusy(true);
+    try {
+      const next = await setExpertBotEnabled(enabled);
+      setDesk((prev) => (prev ? { ...prev, bot: next } : prev));
+      reload();
+    } catch (e) {
+      alert(e.message === "ADMIN_SESSION_EXPIRED" ? "نشست مدیر تمام شد" : e.message || "ربات عوض نشد");
+    } finally {
+      setBotBusy(false);
+    }
+  }
 
   async function handleDecide(orderId, status) {
     setBusyId(orderId);
@@ -525,6 +551,14 @@ export default function AdminExpertTab({ refreshSignal }) {
 
   const groupName = desk.abshode_sellers_group || "آبشده فروش";
   const balanceOk = totals.net_direction === "balanced" || Math.abs(Number(totals.net_weight) || 0) < 1e-6;
+  const bot = desk.bot || { enabled: false, message: "", history: [], held_price: [], accepted: [], overlap: {} };
+  const heldIds = new Set((bot.held_price || []).map((row) => row.id));
+  const overlapDir =
+    bot.overlap?.direction === "buy_from_tehran"
+      ? "خرید از آبشده تهران"
+      : bot.overlap?.direction === "sell_to_tehran"
+        ? "فروش به آبشده تهران"
+        : "بالانس";
 
   return (
     <div className="expert">
@@ -534,7 +568,57 @@ export default function AdminExpertTab({ refreshSignal }) {
           <h1 className="expert-page-title">مدیریت معاملات امروز</h1>
           <p className="expert-page-sub">سفارش‌های در انتظار، پوشش تهران و گزارش‌ها</p>
         </div>
+        <button
+          type="button"
+          className={`expert-bot-toggle ${bot.enabled ? "is-on" : "is-off"}`}
+          disabled={botBusy}
+          onClick={() => handleBotToggle(!bot.enabled)}
+        >
+          <i />
+          {bot.enabled ? "ربات روشن" : "ربات خاموش"}
+        </button>
       </header>
+
+      <section className={`expert-bot ${bot.enabled ? "is-on" : "is-off"}`} aria-label="ربات میز کارشناس">
+        <div className="expert-bot__copy">
+          <strong>ربات تهاتر</strong>
+          <p>
+            وقتی خرید و فروش با هم روی میز باشند، ربات هر دو را تایید می‌کند و همپوشانی تهران را اعلام
+            می‌کند. پوشش تهران و رد معامله دستی است. معامله‌ای که مظنه‌اش عوض شده کنار می‌ماند.
+          </p>
+        </div>
+        {bot.enabled && (
+          <div className="expert-bot__status">
+            <p className="expert-bot__overlap">
+              همپوشانی تهران: {fa(bot.overlap?.weight_gram18 || 0, { maximumFractionDigits: 3 })} گرم
+              {" — "}
+              {overlapDir}
+              <small>دستی</small>
+            </p>
+            {bot.message && <p className="expert-bot__message">{bot.message}</p>}
+            {bot.ran_at && <p className="expert-bot__time">آخرین بررسی {formatTime(bot.ran_at)}</p>}
+            {(bot.held_price || []).length > 0 && (
+              <ul className="expert-bot__list">
+                {bot.held_price.map((row) => (
+                  <li key={row.id}>
+                    کنار گذاشته: {row.side === "buy" ? "خرید" : "فروش"}{" "}
+                    {fa(row.weight_gram18, { maximumFractionDigits: 3 })} گرم
+                    {row.customer_name ? ` — ${row.customer_name}` : ""}
+                    {row.reason === "no_live_price" ? " (مظنه لحظه‌ای نیست)" : " (تغییر مظنه)"}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {(bot.history || []).length > 0 && (
+              <ol className="expert-bot__history">
+                {bot.history.slice(0, 6).map((line, index) => (
+                  <li key={`${index}-${line.slice(0, 24)}`}>{line}</li>
+                ))}
+              </ol>
+            )}
+          </div>
+        )}
+      </section>
 
       <section className="expert-market" aria-label="فی لحظه‌ای">
         <div className="expert-market__info">
@@ -695,6 +779,8 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onDecide={handleDecide}
                   onExpire={handleExpire}
                   onAssign={handleAssign}
+                  liveCards={liveCards}
+                  botHeld={heldIds.has(o.id)}
                 />
               ))
             )}
@@ -727,6 +813,8 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onDecide={handleDecide}
                   onExpire={handleExpire}
                   onAssign={handleAssign}
+                  liveCards={liveCards}
+                  botHeld={heldIds.has(o.id)}
                 />
               ))
             )}

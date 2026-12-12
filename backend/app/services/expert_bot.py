@@ -1,0 +1,461 @@
+"""
+Expert-desk bot.
+
+While the switch is on, pending gold buys and sells that still match the
+quote the customer locked are accepted together so they net. The leftover
+grams are announced as همپوشانی تهران. The bot never creates that Tehran
+hedge and never rejects an order.
+
+A pending order whose live مثقال ۱۷ quote has moved (or cannot be read)
+is left on the desk. After a person accepts it, the next tick counts that
+weight in the overlap. Reject and رد مظنه stay manual.
+"""
+import asyncio
+import json
+import logging
+import threading
+from datetime import datetime
+
+from sqlalchemy.orm import Session, joinedload
+
+from app.models_db import AppSetting, ExpertHedgeSideEnum, Order
+from app.services import expert_desk, price_cards
+from app.services.orders import decide_order, weight_equivalent
+
+logger = logging.getLogger(__name__)
+
+ENABLED_KEY = "expert_bot_enabled"
+STATE_KEY = "expert_bot_state"
+_lock = threading.Lock()
+_FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def is_enabled(db: Session) -> bool:
+    row = db.query(AppSetting).filter(AppSetting.key == ENABLED_KEY).first()
+    return bool(row and row.value == "true")
+
+
+def public_state(db: Session) -> dict:
+    raw = _read_state(db)
+    raw["enabled"] = is_enabled(db)
+    return raw
+
+
+def set_enabled(db: Session, enabled: bool, *, by: str | None = None) -> dict:
+    _write_flag(db, enabled)
+    who = (by or "").strip()
+    if not enabled:
+        state = _read_state(db)
+        state["enabled"] = False
+        state["message"] = "ربات خاموش است. هیچ معامله‌ای تایید یا رد نمی‌شود."
+        state["ran_at"] = datetime.utcnow().isoformat()
+        _push_history(state, "ربات خاموش شد" + (f" توسط {who}" if who else "") + ".")
+        _write_state(db, state)
+        return public_state(db)
+    state = _read_state(db)
+    _push_history(state, "ربات روشن شد" + (f" توسط {who}" if who else "") + ".")
+    _write_state(db, state)
+    return run_once(db)
+
+
+def run_once(db: Session) -> dict:
+    """One netting pass. No-op when the switch is off or a pass is already running."""
+    if not _lock.acquire(blocking=False):
+        return public_state(db)
+    try:
+        if not is_enabled(db):
+            return public_state(db)
+        return _tick(db)
+    finally:
+        _lock.release()
+
+
+def plan_tick(rows: list[dict]) -> dict:
+    """
+    Decide which pending rows to accept.
+
+    A row is {id, side, weight, price_status} with price_status in
+    ok | changed | unknown. Both a buy and a sell at the locked quote
+    are required before anything is accepted. Changed and unknown quotes
+    are held either way.
+    """
+    held = []
+    buys = []
+    sells = []
+    for row in rows:
+        if row.get("price_status") != "ok":
+            held.append(row)
+            continue
+        side = row.get("side")
+        if side == "buy":
+            buys.append(row)
+        elif side == "sell":
+            sells.append(row)
+    if not buys or not sells:
+        if buys or sells:
+            reason = "one_side"
+        elif held:
+            reason = "price_only"
+        else:
+            reason = "no_eligible"
+        return {"accept": [], "held": held, "skipped_reason": reason}
+    return {"accept": buys + sells, "held": held, "skipped_reason": None}
+
+
+def net_overlap(buy_open: float, sell_open: float) -> tuple[float, str]:
+    """Same sign as the desk: sell surplus → sell to Tehran, buy surplus → buy from Tehran."""
+    net = float(sell_open) - float(buy_open)
+    if abs(net) < 1e-6:
+        return 0.0, "balanced"
+    if net > 0:
+        return net, "sell_to_tehran"
+    return abs(net), "buy_from_tehran"
+
+
+def build_message(
+    *,
+    accepted: list[dict],
+    held: list[dict],
+    skipped_reason: str | None,
+    overlap_weight: float,
+    overlap_direction: str,
+    matched: float,
+) -> str:
+    parts: list[str] = []
+    if accepted:
+        buy_rows = [r for r in accepted if r.get("side") == "buy"]
+        sell_rows = [r for r in accepted if r.get("side") == "sell"]
+        buy_w = sum(float(r.get("weight") or 0) for r in buy_rows)
+        sell_w = sum(float(r.get("weight") or 0) for r in sell_rows)
+        parts.append(
+            "تایید خودکار: "
+            f"{_fa_int(len(buy_rows))} خرید به جمع {_fa_g(buy_w)} گرم و "
+            f"{_fa_int(len(sell_rows))} فروش به جمع {_fa_g(sell_w)} گرم. "
+            f"تهاتر داخلی {_fa_g(matched)} گرم."
+        )
+    elif skipped_reason == "one_side":
+        parts.append("هر دو سمت خرید و فروش لازم است. ربات صبر می‌کند و چیزی را تایید نمی‌کند.")
+    elif skipped_reason == "price_only":
+        parts.append("معاملات در انتظار تغییر مظنه دارند و کنار گذاشته شده‌اند.")
+    elif skipped_reason == "accept_failed":
+        parts.append("تایید خودکار انجام نشد.")
+    else:
+        parts.append("معامله در انتظاری برای تهاتر نیست.")
+    if held:
+        parts.append(
+            f"{_fa_int(len(held))} معامله کنار گذاشته شد تا تغییر مظنه را دستی تایید یا رد کنید. "
+            "بعد از تایید، وزن آن در همپوشانی می‌آید."
+        )
+    parts.append(_overlap_sentence(overlap_weight, overlap_direction))
+    return " ".join(parts)
+
+
+async def loop() -> None:
+    """Background pass. The switch defaults off, so this sleeps until an admin turns it on."""
+    from app.db import SessionLocal
+
+    await asyncio.sleep(5)
+    logger.info("[expert-bot] loop started")
+    while True:
+        try:
+            db = SessionLocal()
+            try:
+                if is_enabled(db):
+                    run_once(db)
+            finally:
+                db.close()
+        except Exception:
+            logger.exception("[expert-bot] tick failed")
+        await asyncio.sleep(4)
+
+
+def _tick(db: Session) -> dict:
+    from fastapi import HTTPException
+
+    pending_ids = [o.id for o in expert_desk._pending_orders(db)]
+    pending = []
+    if pending_ids:
+        loaded = (
+            db.query(Order)
+            .options(joinedload(Order.user))
+            .filter(Order.id.in_(pending_ids))
+            .all()
+        )
+        by_id = {o.id: o for o in loaded}
+        pending = [by_id[i] for i in pending_ids if i in by_id]
+    gold = [o for o in pending if _is_gold(o)]
+    coins = [o for o in pending if not _is_gold(o)]
+
+    rows = []
+    briefs = {}
+    for order in gold:
+        status, live = _price_status(db, order)
+        weight = float(weight_equivalent(order))
+        row = {
+            "id": order.id,
+            "side": order.side.value if hasattr(order.side, "value") else order.side,
+            "weight": weight,
+            "price_status": status,
+            "live_price": live,
+            "submitted_price": order.mesghal17_raw_price_at_submit,
+        }
+        rows.append(row)
+        briefs[order.id] = _brief(order, row)
+
+    plan = plan_tick(rows)
+    accepted_briefs = []
+    errors = []
+    for row in plan["accept"]:
+        try:
+            decide_order(db, row["id"], "accepted")
+            accepted_briefs.append(briefs[row["id"]])
+        except HTTPException as exc:
+            errors.append(f"{row['id']}: {exc.detail}")
+        except Exception as exc:
+            db.rollback()
+            logger.exception("[expert-bot] accept failed for %s", row["id"])
+            errors.append(f"{row['id']}: {exc}")
+
+    held_ids = {r["id"] for r in plan["held"]}
+    buy_open, sell_open, buy_gross, sell_gross = _book_open(db)
+    overlap_w, overlap_dir = net_overlap(buy_open, sell_open)
+    matched = min(buy_gross, sell_gross)
+    skipped = plan["skipped_reason"]
+    if plan["accept"] and not accepted_briefs:
+        skipped = "accept_failed"
+    message = build_message(
+        accepted=[
+            {"side": b["side"], "weight": b["weight_gram18"]} for b in accepted_briefs
+        ],
+        held=plan["held"],
+        skipped_reason=skipped,
+        overlap_weight=overlap_w,
+        overlap_direction=overlap_dir,
+        matched=matched,
+    )
+    if coins:
+        message += f" {_fa_int(len(coins))} سفارش سکه را ربات دست نمی‌زند."
+    if errors:
+        message += " خطا در تایید: " + "؛ ".join(errors)
+
+    prev = _read_state(db)
+    fingerprint = {
+        "accept": sorted(b["id"] for b in accepted_briefs),
+        "held": sorted(held_ids),
+        "skipped": skipped,
+        "overlap": round(overlap_w, 3),
+        "direction": overlap_dir,
+        "errors": errors,
+    }
+    state = {
+        "enabled": True,
+        "ran_at": datetime.utcnow().isoformat(),
+        "skipped_reason": skipped,
+        "message": message,
+        "matched_weight": matched,
+        "overlap": {
+            "weight_gram18": overlap_w,
+            "direction": overlap_dir,
+        },
+        "accepted": accepted_briefs or prev.get("accepted") or [],
+        "held_price": [briefs[r["id"]] for r in plan["held"] if r["id"] in briefs],
+        "history": list(prev.get("history") or []),
+        "fingerprint": fingerprint,
+    }
+    if fingerprint != prev.get("fingerprint"):
+        _push_history(state, message)
+    _write_state(db, state)
+    return public_state(db)
+
+
+def _book_open(db: Session) -> tuple[float, float, float, float]:
+    """Overlap uses accepted gold only. Pending rows, including مظنه holds, stay out until a person or the bot accepts them."""
+    accepted = [o for o in expert_desk._accepted_today_orders(db) if _is_gold(o)]
+    hedges = expert_desk._hedges_today(db)
+    cache: dict[str, float] = {}
+
+    def open_weight(order: Order) -> float:
+        hedged = expert_desk._order_hedged_weight(db, order.id, cache)
+        return max(0.0, float(weight_equivalent(order)) - hedged)
+
+    def side_of(order: Order) -> str:
+        return order.side.value if hasattr(order.side, "value") else order.side
+
+    buy_open = sum(open_weight(o) for o in accepted if side_of(o) == "buy")
+    sell_open = sum(open_weight(o) for o in accepted if side_of(o) == "sell")
+    buy_gross = sum(float(weight_equivalent(o)) for o in accepted if side_of(o) == "buy")
+    sell_gross = sum(float(weight_equivalent(o)) for o in accepted if side_of(o) == "sell")
+    free_buy = sum(
+        float(h.weight_gram18)
+        for h in hedges
+        if h.side == ExpertHedgeSideEnum.buy_from_dealer and not h.related_order_id
+    )
+    free_sell = sum(
+        float(h.weight_gram18)
+        for h in hedges
+        if h.side == ExpertHedgeSideEnum.sell_to_dealer and not h.related_order_id
+    )
+    return (
+        max(0.0, buy_open - free_buy),
+        max(0.0, sell_open - free_sell),
+        buy_gross,
+        sell_gross,
+    )
+
+
+def _price_status(db: Session, order: Order) -> tuple[str, float | None]:
+    submitted = order.mesghal17_raw_price_at_submit
+    live = _live_raw_price(db, order)
+    if submitted is None or live is None:
+        return "unknown", live
+    if round(float(live)) != round(float(submitted)):
+        return "changed", live
+    return "ok", live
+
+
+def _live_raw_price(db: Session, order: Order) -> float | None:
+    item_id = order.goldbridge_item_id
+    if not item_id:
+        return None
+    try:
+        card = price_cards.get_card_state(db, int(item_id))
+        raw = price_cards.get_raw_item(int(item_id))
+        source_id = getattr(card, "price_source_item_id", None) if card else None
+        src_card = price_cards.get_card_state(db, int(source_id)) if source_id else None
+        effective = price_cards.resolve_effective_item(card, raw, db, source_card=src_card)
+    except Exception:
+        logger.exception("[expert-bot] live price failed for order %s", order.id)
+        return None
+    if not effective:
+        return None
+    if price_cards.is_motaferaghe_card(int(item_id)) or price_cards.is_naghd_kartkhan_card(int(item_id)):
+        val = effective.get("buy")
+    else:
+        side = order.side.value if hasattr(order.side, "value") else order.side
+        val = effective.get("buy") if side == "buy" else effective.get("sell")
+    if val is None:
+        return None
+    return float(val)
+
+
+def _is_gold(order: Order) -> bool:
+    kind = order.amount_type.value if hasattr(order.amount_type, "value") else order.amount_type
+    return kind != "count"
+
+
+def _brief(order: Order, row: dict) -> dict:
+    cust = {"customer_name": None, "customer_code": None}
+    user = getattr(order, "user", None)
+    if user is not None:
+        cust = {
+            "customer_name": user.full_name,
+            "customer_code": user.user_code,
+        }
+    reason = None
+    if row.get("price_status") == "changed":
+        reason = "price_change"
+    elif row.get("price_status") == "unknown":
+        reason = "no_live_price"
+    return {
+        "id": order.id,
+        "side": row["side"],
+        "weight_gram18": float(row["weight"]),
+        "customer_name": cust.get("customer_name"),
+        "customer_code": cust.get("customer_code"),
+        "reason": reason,
+        "submitted_price": order.mesghal17_raw_price_at_submit,
+        "live_price": row.get("live_price"),
+    }
+
+
+def _overlap_sentence(weight: float, direction: str) -> str:
+    if direction == "sell_to_tehran":
+        return (
+            f"همپوشانی تهران: {_fa_g(weight)} گرم فروش به آبشده تهران. "
+            "این پوشش را دستی ثبت کنید."
+        )
+    if direction == "buy_from_tehran":
+        return (
+            f"همپوشانی تهران: {_fa_g(weight)} گرم خرید از آبشده تهران. "
+            "این پوشش را دستی ثبت کنید."
+        )
+    return "همپوشانی تهران: صفر. پوشش تهران دستی است."
+
+
+def _empty_state() -> dict:
+    return {
+        "enabled": False,
+        "ran_at": None,
+        "skipped_reason": None,
+        "message": "ربات خاموش است.",
+        "matched_weight": 0.0,
+        "overlap": {"weight_gram18": 0.0, "direction": "balanced"},
+        "accepted": [],
+        "held_price": [],
+        "history": [],
+        "fingerprint": None,
+    }
+
+
+def _read_state(db: Session) -> dict:
+    row = db.query(AppSetting).filter(AppSetting.key == STATE_KEY).first()
+    base = _empty_state()
+    if not row or not row.value:
+        return base
+    try:
+        saved = json.loads(row.value)
+    except json.JSONDecodeError:
+        return base
+    if isinstance(saved, dict):
+        base.update(saved)
+    return base
+
+
+def _write_state(db: Session, state: dict) -> None:
+    payload = json.dumps(state, ensure_ascii=False, default=str)
+    now = datetime.utcnow()
+    row = db.query(AppSetting).filter(AppSetting.key == STATE_KEY).first()
+    if row:
+        row.value = payload
+        row.updated_at = now
+    else:
+        db.add(AppSetting(key=STATE_KEY, value=payload, updated_at=now))
+    db.commit()
+
+
+def _write_flag(db: Session, enabled: bool) -> None:
+    now = datetime.utcnow()
+    row = db.query(AppSetting).filter(AppSetting.key == ENABLED_KEY).first()
+    value = "true" if enabled else "false"
+    if row:
+        row.value = value
+        row.updated_at = now
+    else:
+        db.add(AppSetting(key=ENABLED_KEY, value=value, updated_at=now))
+    db.commit()
+
+
+def _push_history(state: dict, text: str) -> None:
+    line = f"{_tehran_clock()} {text}"
+    history = [line, *(state.get("history") or [])]
+    state["history"] = history[:20]
+
+
+def _tehran_clock() -> str:
+    local = datetime.now(expert_desk.TEHRAN_TZ)
+    return _fa_clock(local.hour, local.minute)
+
+
+def _fa_clock(hour: int, minute: int) -> str:
+    return f"{hour:02d}:{minute:02d}".translate(_FA_DIGITS)
+
+
+def _fa_int(n: int) -> str:
+    return str(int(n)).translate(_FA_DIGITS)
+
+
+def _fa_g(n: float) -> str:
+    text = f"{float(n):.3f}".rstrip("0").rstrip(".")
+    if not text:
+        text = "0"
+    return text.translate(_FA_DIGITS)
