@@ -17,7 +17,7 @@ from app.schemas.admin import (
     AdminTahesabLookupIn, AdminTahesabLookupOut,
     TermsAcceptanceSummaryOut, TermsAcceptancesReportOut, BalanceTransactionUpdateIn,
 )
-from app.services.registration import create_user_with_key, delete_user, set_registration_expiry
+from app.services.registration import create_user_with_key, credit_days_left, delete_user, set_user_credit
 from app.services import tahesab
 from app.services.devices import list_user_devices, revoke_user_device, count_user_devices
 from app.services.terms import (
@@ -482,17 +482,22 @@ async def edit_user_expiry(
     db: Session = Depends(get_db),
     _admin=Depends(require_permission("users")),
 ):
-    """The app may change only the registration-code expiry."""
+    """The app may change the registration credit (days) and the device cap."""
     user = get_user_or_404(db, user_id)
-    key = set_registration_expiry(db, user, payload.expires_on)
-    return UserExpiryOut(expires_at=key.expires_at)
+    key = set_user_credit(db, user, payload.credit_days, payload.max_devices)
+    expires_at = key.expires_at if key is not None else None
+    return UserExpiryOut(
+        expires_at=expires_at,
+        max_devices=user.max_devices or 1,
+        credit_days=credit_days_left(expires_at),
+    )
 
 
 @router.patch("/{user_id}")
 async def edit_user(user_id: str, db: Session = Depends(get_db), _admin=Depends(require_permission("users"))):
     raise HTTPException(
         status_code=400,
-        detail="فقط تاریخ انقضای کد ثبت‌نام از اپ قابل تغییر است.",
+        detail="فقط اعتبار کد ثبت‌نام و تعداد دستگاه از اپ قابل تغییر است.",
     )
 
 
