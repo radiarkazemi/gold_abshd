@@ -398,7 +398,7 @@ def get_desk(db: Session) -> dict:
         book_open_buy = max(0.0, buy_bucket["open_weight"] - free_buy)
         book_open_sell = max(0.0, sell_bucket["open_weight"] - free_sell)
         book_net = book_open_sell - book_open_buy
-        if abs(book_net) < 1e-6:
+        if abs(book_net) < 0.001:
             book_dir = "balanced"
             book_net = 0.0
         elif book_net > 0:

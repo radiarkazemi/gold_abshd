@@ -344,6 +344,30 @@ def test_seven_gram_buy_takes_the_three_gram_abshode_surplus_first():
     assert abs(taken[0]["weight"] - 4) < 1e-9
 
 
+def test_ayar_rounding_dust_is_not_a_remain():
+    remains = expert_bot.card_surplus(
+        [
+            {
+                "id": "sell",
+                "side": "sell",
+                "kind": "abshode",
+                "weight": 12.000333,
+                "quote": 110_620_000,
+                "created_at": "2026-12-12T16:03:25",
+            },
+            {
+                "id": "buy",
+                "side": "buy",
+                "kind": "abshode",
+                "weight": 12,
+                "quote": 110_740_000,
+                "created_at": "2026-12-12T16:03:42",
+            },
+        ]
+    )
+    assert remains == []
+
+
 def test_a_hedged_book_does_not_offer_its_old_orders():
     remains = expert_bot.card_surplus(
         [

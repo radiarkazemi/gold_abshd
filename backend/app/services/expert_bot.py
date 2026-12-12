@@ -358,7 +358,7 @@ def _take_from_overlap(rows: list[dict], weight: float) -> list[dict]:
 def net_overlap(buy_open: float, sell_open: float) -> tuple[float, str]:
     """Same sign as the desk: sell surplus → sell to Tehran, buy surplus → buy from Tehran."""
     net = float(sell_open) - float(buy_open)
-    if abs(net) < 1e-6:
+    if abs(net) < 0.001:
         return 0.0, "balanced"
     if net > 0:
         return net, "sell_to_tehran"
@@ -648,17 +648,17 @@ def card_surplus(rows: list[dict], free: dict | None = None) -> list[dict]:
         sells = [item for item in grouped.get((kind, "sell"), []) if item["weight"] > 1e-9]
         sell_weight = sum(item["weight"] for item in sells)
         buy_weight = sum(item["weight"] for item in buys)
-        if sell_weight > buy_weight + 1e-9:
+        if sell_weight > buy_weight + 0.001:
             pool = sells
             left = sell_weight - buy_weight
-        elif buy_weight > sell_weight + 1e-9:
+        elif buy_weight > sell_weight + 0.001:
             pool = buys
             left = buy_weight - sell_weight
         else:
             continue
         for item in sorted(pool, key=lambda row: row["created_at"], reverse=True):
             take = min(left, item["weight"])
-            if take <= 1e-9:
+            if take <= 0.001:
                 continue
             remains.append(
                 {
