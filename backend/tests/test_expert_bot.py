@@ -95,6 +95,76 @@ def test_one_side_does_not_accept():
     assert "تایید نمی‌کند" in text
 
 
+def test_customer_buy_is_taken_from_an_open_tehran_sale():
+    plan = expert_bot.plan_tick(
+        [_row("b1", "buy", 10)],
+        tehran_weight=15,
+        tehran_direction="sell_to_tehran",
+    )
+    assert plan["from_tehran"] is True
+    assert [r["id"] for r in plan["accept"]] == ["b1"]
+    text = expert_bot.build_message(
+        accepted=plan["accept"],
+        held=[],
+        skipped_reason=None,
+        overlap_weight=5,
+        overlap_direction="sell_to_tehran",
+        matched=10,
+        from_tehran=True,
+    )
+    assert "از مانده باز تهران کم شد" in text
+    assert "فروش به آبشده تهران" in text
+
+
+def test_buy_larger_than_the_tehran_sale_stays_pending():
+    plan = expert_bot.plan_tick(
+        [_row("b1", "buy", 20)],
+        tehran_weight=15,
+        tehran_direction="sell_to_tehran",
+    )
+    assert plan["accept"] == []
+    assert plan["skipped_reason"] == "larger_than_tehran"
+
+
+def test_two_buys_fill_the_tehran_sale_until_it_is_used_up():
+    plan = expert_bot.plan_tick(
+        [_row("b1", "buy", 10), _row("b2", "buy", 8)],
+        tehran_weight=15,
+        tehran_direction="sell_to_tehran",
+    )
+    assert [r["id"] for r in plan["accept"]] == ["b1"]
+
+
+def test_customer_sell_is_taken_from_an_open_tehran_purchase():
+    plan = expert_bot.plan_tick(
+        [_row("s1", "sell", 10)],
+        tehran_weight=15,
+        tehran_direction="buy_from_tehran",
+    )
+    assert [r["id"] for r in plan["accept"]] == ["s1"]
+    assert plan["from_tehran"] is True
+
+
+def test_same_direction_order_does_not_increase_the_tehran_overlap():
+    plan = expert_bot.plan_tick(
+        [_row("s1", "sell", 10)],
+        tehran_weight=15,
+        tehran_direction="sell_to_tehran",
+    )
+    assert plan["accept"] == []
+    assert plan["skipped_reason"] == "one_side"
+
+
+def test_moved_quote_is_not_taken_from_tehran():
+    plan = expert_bot.plan_tick(
+        [_row("b1", "buy", 10, "changed")],
+        tehran_weight=15,
+        tehran_direction="sell_to_tehran",
+    )
+    assert plan["accept"] == []
+    assert [r["id"] for r in plan["held"]] == ["b1"]
+
+
 def test_sell_surplus_is_a_tehran_sale():
     weight, direction = expert_bot.net_overlap(10, 18)
     assert direction == "sell_to_tehran"
