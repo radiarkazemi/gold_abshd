@@ -15,8 +15,6 @@ import {
 } from "../api";
 import { formatCashStatus, formatGoldStatus } from "../utils/balanceFormat";
 import FormattedNumberInput from "../components/FormattedNumberInput";
-import JalaliDateInput from "../components/JalaliDateInput";
-import "../components/JalaliDateInput.css";
 import TermsSignaturesReportModal from "../components/TermsSignaturesReportModal";
 import "../components/TermsSignaturesReportModal.css";
 
@@ -223,25 +221,50 @@ function tehranDay(iso) {
   }).format(date);
 }
 
+function creditDaysLeft(iso) {
+  const exp = tehranDay(iso);
+  const today = tehranDay(new Date().toISOString());
+  if (!exp || !today) return 0;
+  const days = Math.round(
+    (Date.parse(`${exp}T00:00:00Z`) - Date.parse(`${today}T00:00:00Z`)) / 86400000,
+  );
+  return Math.max(0, days);
+}
+
 function EditUserExpiry({ detail, onSaved, onCancel }) {
-  const [day, setDay] = useState(tehranDay(detail.registration_key?.expires_at));
+  const hasKey = !!detail.registration_key;
+  const [creditDays, setCreditDays] = useState(
+    hasKey ? String(creditDaysLeft(detail.registration_key.expires_at)) : "",
+  );
+  const [maxDevices, setMaxDevices] = useState(String(detail.max_devices || 1));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
-  const hasKey = !!detail.registration_key;
+  const preview = creditDaysLeftPreview(creditDays);
 
   async function handleSave(e) {
     e.preventDefault();
-    if (!day) {
-      setError("تاریخ انقضا را انتخاب کنید");
+    const devices = Number(maxDevices);
+    if (!Number.isInteger(devices) || devices < 1 || devices > 20) {
+      setError("تعداد دستگاه باید بین ۱ و ۲۰ باشد");
       return;
+    }
+    if (hasKey) {
+      const days = Number(creditDays);
+      if (!Number.isInteger(days) || days < 1) {
+        setError("اعتبار را به روز وارد کنید، مثلاً ۳۶۵");
+        return;
+      }
     }
     setSaving(true);
     setError("");
     try {
-      await setUserRegistrationExpiry(detail.id, day);
+      await setUserRegistrationExpiry(detail.id, {
+        creditDays: hasKey ? creditDays : null,
+        maxDevices: devices,
+      });
       onSaved();
     } catch (err) {
-      setError(err.message || "خطا در ذخیره تاریخ انقضا");
+      setError(err.message || "خطا در ذخیره اعتبار");
     } finally {
       setSaving(false);
     }
@@ -249,29 +272,63 @@ function EditUserExpiry({ detail, onSaved, onCancel }) {
 
   return (
     <form className="adjust-form user-expiry" onSubmit={handleSave}>
-      <h3 className="adjust-form__title">تاریخ انقضای کد ثبت‌نام</h3>
+      <h3 className="adjust-form__title">اعتبار و دستگاه</h3>
       <p className="user-expiry__who">
         {detail.full_name || "بدون نام"}
         <span> #{detail.user_code}</span>
       </p>
-      <p className="user-expiry__note">فقط تاریخ انقضای کد ثبت‌نام از اپ عوض می‌شود.</p>
+      <p className="user-expiry__note">
+        اعتبار به تعداد روز است، مثلاً ۳۶۵. از امروز حساب می‌شود. تعداد دستگاه مجاز هم از همین‌جا عوض می‌شود.
+      </p>
       {hasKey ? (
         <label className="field">
-          <span className="field__label">تاریخ انقضا</span>
-          <JalaliDateInput value={day} onChange={setDay} />
+          <span className="field__label">اعتبار (روز)</span>
+          <input
+            type="number"
+            className="field__input"
+            inputMode="numeric"
+            min={1}
+            max={3650}
+            value={creditDays}
+            onChange={(e) => setCreditDays(e.target.value)}
+            placeholder="مثلاً ۳۶۵"
+          />
+          {preview && <span className="user-expiry__until">تا {preview}</span>}
         </label>
       ) : (
-        <p className="myorders__empty">کد ثبت‌نامی برای این کاربر نیست.</p>
+        <p className="myorders__empty">کد ثبت‌نامی برای این کاربر نیست. فقط تعداد دستگاه ذخیره می‌شود.</p>
       )}
+      <label className="field">
+        <span className="field__label">تعداد دستگاه مجاز</span>
+        <input
+          type="number"
+          className="field__input"
+          inputMode="numeric"
+          min={1}
+          max={20}
+          value={maxDevices}
+          onChange={(e) => setMaxDevices(e.target.value)}
+        />
+      </label>
       {error && <p className="field__error">{error}</p>}
       <div className="modal-actions">
         <button type="button" className="modal-btn modal-btn--ghost" onClick={onCancel}>انصراف</button>
-        <button type="submit" className="modal-btn modal-btn--buy" disabled={saving || !hasKey}>
-          {saving ? "در حال ذخیره…" : "ذخیره تاریخ"}
+        <button type="submit" className="modal-btn modal-btn--buy" disabled={saving}>
+          {saving ? "در حال ذخیره…" : "ذخیره"}
         </button>
       </div>
     </form>
   );
+}
+
+function creditDaysLeftPreview(creditDays) {
+  const days = Number(creditDays);
+  if (!Number.isInteger(days) || days < 1) return "";
+  const today = tehranDay(new Date().toISOString());
+  if (!today) return "";
+  const end = new Date(`${today}T12:00:00Z`);
+  end.setUTCDate(end.getUTCDate() + days);
+  return end.toLocaleDateString("fa-IR", { timeZone: "UTC" });
 }
 
 function UserDetail({ userId, onClose, onChanged }) {
@@ -472,7 +529,7 @@ function UserDetail({ userId, onClose, onChanged }) {
                 {detail.referrer && <div className="user-detail__joined">معرف: {detail.referrer}</div>}
               </div>
               <div className="user-detail__actions">
-                <button className="user-detail__edit-btn" onClick={() => setEditing(true)}>تاریخ انقضا</button>
+                <button className="user-detail__edit-btn" onClick={() => setEditing(true)}>اعتبار و دستگاه</button>
                 <button
                   className={detail.is_trading_banned ? "user-detail__block-btn is-blocked" : "user-detail__block-btn"}
                   onClick={handleToggleTradingBan}
@@ -544,7 +601,7 @@ function UserDetail({ userId, onClose, onChanged }) {
                     </span>
                   </div>
                   <span className="reg-key-box__meta">
-                    انقضا: {formatDateOnly(detail.registration_key.expires_at)}
+                    اعتبار: {fa(creditDaysLeft(detail.registration_key.expires_at))} روز — تا {formatDateOnly(detail.registration_key.expires_at)}
                     {detail.registration_key.activated_at &&
                       ` — فعال‌شده: ${formatDateOnly(detail.registration_key.activated_at)}`}
                   </span>

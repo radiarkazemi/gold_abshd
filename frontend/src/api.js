@@ -1141,11 +1141,14 @@ export async function createUserAdmin({
   return res.json();
 }
 
-export async function setUserRegistrationExpiry(userId, expiresOn) {
+export async function setUserRegistrationExpiry(userId, { creditDays, maxDevices }) {
   const res = await fetch(`${API_BASE}/api/admin/users/${userId}/expiry`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
-    body: JSON.stringify({ expires_on: expiresOn }),
+    body: JSON.stringify({
+      credit_days: creditDays == null || creditDays === "" ? null : Number(creditDays),
+      max_devices: Number(maxDevices),
+    }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));

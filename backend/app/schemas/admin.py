@@ -1,5 +1,5 @@
 from pydantic import BaseModel
-from datetime import date, datetime
+from datetime import datetime
 from typing import Optional
 
 from app.schemas.order import OrderOut
@@ -124,11 +124,14 @@ class AdminTahesabLookupOut(BaseModel):
 
 
 class UserExpiryIn(BaseModel):
-    expires_on: date
+    max_devices: int
+    credit_days: int | None = None
 
 
 class UserExpiryOut(BaseModel):
-    expires_at: datetime
+    expires_at: datetime | None = None
+    max_devices: int
+    credit_days: int = 0
 
 
 class PhoneOrderCreateIn(BaseModel):

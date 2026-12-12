@@ -83,15 +83,42 @@ def expiry_end_of_tehran_day(day: date) -> datetime:
     return end.astimezone(timezone.utc).replace(tzinfo=None)
 
 
-def set_registration_expiry(db: Session, user: User, day: date) -> RegistrationKey:
-    """Change only the registration-code expiry. Profile fields stay as they are."""
+def credit_days_left(expires_at: datetime | None, today: date | None = None) -> int:
+    """Whole Tehran days from today until the expiry date. Past dates are 0."""
+    if expires_at is None:
+        return 0
+    exp = expires_at if expires_at.tzinfo else expires_at.replace(tzinfo=timezone.utc)
+    exp_day = exp.astimezone(ZoneInfo("Asia/Tehran")).date()
+    if today is None:
+        today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+    return max(0, (exp_day - today).days)
+
+
+def set_user_credit(db: Session, user: User, credit_days: int | None, max_devices: int) -> RegistrationKey | None:
+    """Set the device cap, and the registration credit as a number of days from today."""
+    max_devices = int(max_devices)
+    if max_devices < 1:
+        raise HTTPException(status_code=400, detail="تعداد دستگاه باید حداقل ۱ باشد")
+    if max_devices > 20:
+        raise HTTPException(status_code=400, detail="تعداد دستگاه نمی‌تواند بیشتر از ۲۰ باشد")
     key = user.registration_key
-    if key is None:
-        raise HTTPException(status_code=400, detail="کد ثبت‌نامی برای این کاربر نیست")
-    key.expires_at = expiry_end_of_tehran_day(day)
-    db.add(key)
+    if credit_days is not None:
+        credit_days = int(credit_days)
+        if credit_days < 1:
+            raise HTTPException(status_code=400, detail="اعتبار باید حداقل ۱ روز باشد")
+        if credit_days > 3650:
+            raise HTTPException(status_code=400, detail="اعتبار نمی‌تواند بیشتر از ۳۶۵۰ روز باشد")
+        if key is None:
+            raise HTTPException(status_code=400, detail="کد ثبت‌نامی برای این کاربر نیست")
+        today = datetime.now(ZoneInfo("Asia/Tehran")).date()
+        key.expires_at = expiry_end_of_tehran_day(today + timedelta(days=credit_days))
+        db.add(key)
+    user.max_devices = max_devices
+    db.add(user)
     db.commit()
-    db.refresh(key)
+    if key is not None:
+        db.refresh(key)
+    db.refresh(user)
     return key
 
 
