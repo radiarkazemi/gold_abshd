@@ -70,18 +70,26 @@ def _price_gold_order(
     commission_type: str,
     commission_value: float,
     user: User,
+    source_commission_type: str = "fixed",
+    source_commission_value: float = 0.0,
 ) -> tuple[float, float, float]:
     """Return (mesghal17_raw, mesghal17_final, price_at_submit_gram18_or_coin).
 
-    متفرقه بفروشید: final_mesghal = main-card buy + commission,
-    gram18 = final_mesghal / 4.39.
+    متفرقه بفروشید: customer buy of the main card, plus this card's
+    commission, then ÷ 4.39.
 
     نقد کارتخوان بخرید: base = id:1 buy, final = (base + commission) + 100_000.
     """
     if price_cards.is_motaferaghe_card(goldbridge_item_id):
-        # Commission on the main-card buy, then ÷ 4.39.
+        # Customer buy of the main card, plus this card's commission, then ÷ 4.39.
         raw = float(raw_item["buy"])
-        _gram, final_gram = motaferaghe_customer_gram(raw, commission_type, commission_value)
+        _gram, final_gram = motaferaghe_customer_gram(
+            raw,
+            source_commission_type,
+            source_commission_value,
+            commission_type,
+            commission_value,
+        )
         final_mesghal = final_gram * MOTAFEREGHE_TO_GRAM18
         return raw, final_mesghal, final_gram
 
@@ -220,8 +228,12 @@ def create_order(db: Session, user: User, side: str, amount_type: str, value: fl
         if amount_type == "count":
             raise HTTPException(status_code=400, detail="این کارت بر اساس وزن یا مبلغ سفارش داده می‌شود، نه تعداد")
 
+        source_type, source_buy = price_cards.source_buy_commission_for_user(
+            db, user, goldbridge_item_id
+        )
         mesghal17_raw_price, mesghal17_price, price_at_submit = _price_gold_order(
-            raw_item, side, goldbridge_item_id, commission_type, commission_value, user
+            raw_item, side, goldbridge_item_id, commission_type, commission_value, user,
+            source_type, source_buy,
         )
         final_price = mesghal17_price
 
@@ -611,8 +623,12 @@ def resubmit_order_at_new_price(db: Session, order_id: str, user: User) -> Order
         )
         price_at_submit = final_price
     else:
+        source_type, source_buy = price_cards.source_buy_commission_for_user(
+            db, user, order.goldbridge_item_id
+        )
         mesghal17_raw_price, final_price, price_at_submit = _price_gold_order(
-            raw_item, side, order.goldbridge_item_id, commission_type, commission_value, user
+            raw_item, side, order.goldbridge_item_id, commission_type, commission_value, user,
+            source_type, source_buy,
         )
 
     order.price_at_submit = price_at_submit

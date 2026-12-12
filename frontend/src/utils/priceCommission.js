@@ -2,7 +2,7 @@
 // if the formula ever changes there.
 // Market formula: گرم۱۸ = مثقال۱۷ / 4.3318
 const MESGHAL17_TO_GRAM18 = 4.3318;
-// متفرقه بفروشید: (قیمت خرید کارت اصلی + کارمزد) / 4.39
+// متفرقه بفروشید: (خرید مشتری کارت اصلی + کارمزد متفرقه) / 4.39
 const MOTAFEREGHE_TO_GRAM18 = 4.39;
 export const MOTAFEREGHE_ITEM_ID = 900001;
 export const NAGHD_KARTKHAN_ITEM_ID = 900002;
@@ -36,7 +36,13 @@ function commissionAmount(rawPrice, commissionType, commissionValue) {
   return Number(commissionValue) || 0;
 }
 
-export function personalizePrice(rawPrice, commissionType, commissionBuyValue, commissionSellValue) {
+export function personalizePrice(
+  rawPrice,
+  commissionType,
+  commissionBuyValue,
+  commissionSellValue,
+  sourceCommission,
+) {
   if (!rawPrice) return rawPrice;
   const buyValue = Number(commissionBuyValue) || 0;
   const sellValue =
@@ -52,10 +58,17 @@ export function personalizePrice(rawPrice, commissionType, commissionBuyValue, c
     rawPrice.goldbridge_item_id === NAGHD_KARTKHAN_ITEM_ID;
 
   if (isMotaferaghe && !isCoin) {
-    // Commission on the main-card buy, then ÷ 4.39.
+    // Customer buy of the main card already includes that card's fee.
+    // The متفرقه fee is added on top, then the total is divided by 4.39.
     const raw = rawPrice.buy_price ?? rawPrice.sell_price;
-    const fee = commissionAmount(raw, commissionType, buyValue);
-    const mesghal = raw + fee;
+    const sourceFee = commissionAmount(
+      raw,
+      sourceCommission?.type || "fixed",
+      sourceCommission?.value || 0,
+    );
+    const customerBuy = raw + sourceFee;
+    const fee = commissionAmount(customerBuy, commissionType, buyValue);
+    const mesghal = customerBuy + fee;
     const gram18 = motaferagheToGram18(mesghal);
     return {
       ...rawPrice,

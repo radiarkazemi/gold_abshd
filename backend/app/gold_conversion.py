@@ -4,9 +4,10 @@ Converts a per-مثقال۱۷ price into a per-گرم۱۸ price.
 Market formula used by this business (default cards):
     گرم۱۸ = مثقال۱۷ / 4.3318
 
-متفرقه (mirrored sell card) adds the commission to the main card's
-buy, then applies its formula:
-    گرم۱۸ = (مثقال۱۷ + commission) / 4.39
+متفرقه (mirrored sell card) starts from the main card's customer
+buy (raw buy plus that card's buy commission), adds the متفرقه
+commission, then applies its formula:
+    گرم۱۸ = (خرید مشتری کارت اصلی + کارمزد متفرقه) / 4.39
 
 متفرقه physical gold is عیار 740. Remaining gold in the shop books
 is tracked as عیار 750 (گرم ۱۸), so a 740 weight is scaled by 740/750
@@ -20,7 +21,7 @@ and مظنه as مثقال ۱۷ (MazanehIsMesghalOrGeram=0). مبلغ کل stays
 
 # Keep in sync with frontend/src/utils/priceCommission.js
 MESGHAL17_TO_GRAM18 = 4.3318
-# متفرقه بفروشید: (قیمت خرید کارت اصلی + کارمزد) / 4.39
+# متفرقه بفروشید: (خرید مشتری کارت اصلی + کارمزد متفرقه) / 4.39
 MOTAFEREGHE_TO_GRAM18 = 4.39
 MOTAFEREGHE_AYAR = 740.0
 ABSHODE_AYAR = 750.0
@@ -34,22 +35,30 @@ def motaferaghe_to_gram18(mesghal17_price: float) -> float:
     return mesghal17_price / MOTAFEREGHE_TO_GRAM18
 
 
+def _added_fee(base: float, commission_type: str, commission_value: float) -> float:
+    if commission_type == "percentage":
+        return float(base) * (float(commission_value or 0) / 100.0)
+    return float(commission_value or 0)
+
+
 def motaferaghe_customer_gram(
     main_buy: float,
+    source_commission_type: str,
+    source_commission_value: float,
     commission_type: str,
     commission_value: float,
 ) -> tuple[float, float]:
-    """Add the commission to the main-card buy, then divide by 4.39.
+    """Main-card customer buy, plus the متفرقه fee, then ÷ 4.39.
 
-    Returns (gram of the main card alone, gram the customer sees).
-    A fixed fee is added to the مثقال. A percent is taken from that مثقال.
+    The main-card customer buy is raw + that card's own buy commission.
+    Adding the متفرقه fee only to the raw cancels that commission out and
+    the گرم price matches the customer buy with no extra fee.
+    Returns (gram of the customer buy alone, gram the customer sees).
     """
-    base = float(main_buy)
-    if commission_type == "percentage":
-        fee = base * (float(commission_value or 0) / 100.0)
-    else:
-        fee = float(commission_value or 0)
-    return base / MOTAFEREGHE_TO_GRAM18, (base + fee) / MOTAFEREGHE_TO_GRAM18
+    raw = float(main_buy)
+    customer_buy = raw + _added_fee(raw, source_commission_type, source_commission_value)
+    final_mesghal = customer_buy + _added_fee(customer_buy, commission_type, commission_value)
+    return customer_buy / MOTAFEREGHE_TO_GRAM18, final_mesghal / MOTAFEREGHE_TO_GRAM18
 
 
 def gram18_to_motaferaghe_mesghal17(gram_weight: float) -> float:

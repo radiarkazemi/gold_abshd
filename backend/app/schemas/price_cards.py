@@ -94,7 +94,7 @@ class CustomerPriceCardOut(BaseModel):
     # When set, overrides the user's role price_label_mode for THIS card only.
     price_label_mode: str | None = None
     price_source_item_id: int | None = None
-    # "motaferaghe_sell" => (main-card buy + commission) / 4.39 for گرم۱۸ بفروشید
+    # "motaferaghe_sell" => (main customer buy + commission) / 4.39 for گرم۱۸ بفروشید
     pricing_mode: str | None = None
     # Live: goldbridge last_update_time. Manual: admin-save stamp.
     updated_at: str | None = None

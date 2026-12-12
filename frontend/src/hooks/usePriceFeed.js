@@ -33,11 +33,16 @@ export function usePriceFeed() {
         const override = c.goldbridge_item_id != null ? by_card[c.goldbridge_item_id] : null;
         // Per-role visibility: hide the card entirely for this category.
         if (override?.is_visible === false) return [];
+        const sourceOverride = c.price_source_item_id != null ? by_card[c.price_source_item_id] : null;
         const personalized = personalizePrice(
           c,
           override?.commission_type ?? commission_type,
           override?.commission_buy_value ?? override?.commission_value ?? commission_value,
           override?.commission_sell_value ?? override?.commission_value ?? commission_value,
+          {
+            type: sourceOverride?.commission_type ?? commission_type,
+            value: sourceOverride?.commission_buy_value ?? sourceOverride?.commission_value ?? commission_value,
+          },
         );
         const canOrder = override?.can_order !== false;
         if (canOrder) return [personalized];
