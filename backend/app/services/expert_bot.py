@@ -10,6 +10,11 @@ A pending order whose live مثقال ۱۷ quote has moved (or cannot be read)
 is left on the desk until someone taps تایید برای بات. That flag lets the
 next pass count it immediately, and the countdown restarts so a lone
 order is not dropped while the bot waits for the other side.
+
+A lone order is also accepted when it reduces today's unhedged Tehran
+overlap. Example: 15g still to sell to Tehran, then a 10g customer buy
+is accepted and that overlap becomes 5g. The bot still does not create
+the Tehran hedge. An order larger than the open overlap stays pending.
 Reject and رد مظنه stay manual.
 """
 import asyncio
@@ -73,14 +78,21 @@ def run_once(db: Session) -> dict:
         _lock.release()
 
 
-def plan_tick(rows: list[dict]) -> dict:
+def plan_tick(
+    rows: list[dict],
+    *,
+    tehran_weight: float = 0.0,
+    tehran_direction: str = "balanced",
+) -> dict:
     """
     Decide which pending rows to accept.
 
     A row is {id, side, weight, price_status} with price_status in
     ok | changed | unknown. Both a buy and a sell at the locked quote
-    are required before anything is accepted. Changed and unknown quotes
-    are held either way.
+    are accepted together. With only one side, orders that fit inside
+    today's unhedged Tehran overlap are accepted and that overlap shrinks.
+    A customer buy reduces فروش به تهران; a customer sell reduces خرید از تهران.
+    Changed and unknown quotes are held either way.
     """
     held = []
     buys = []
@@ -94,15 +106,38 @@ def plan_tick(rows: list[dict]) -> dict:
             buys.append(row)
         elif side == "sell":
             sells.append(row)
-    if not buys or not sells:
-        if buys or sells:
-            reason = "one_side"
-        elif held:
-            reason = "price_only"
-        else:
-            reason = "no_eligible"
-        return {"accept": [], "held": held, "skipped_reason": reason}
-    return {"accept": buys + sells, "held": held, "skipped_reason": None}
+    if buys and sells:
+        return {"accept": buys + sells, "held": held, "skipped_reason": None, "from_tehran": False}
+    if not buys and not sells:
+        reason = "price_only" if held else "no_eligible"
+        return {"accept": [], "held": held, "skipped_reason": reason, "from_tehran": False}
+    cover_side = "buy" if tehran_direction == "sell_to_tehran" else (
+        "sell" if tehran_direction == "buy_from_tehran" else None
+    )
+    present = buys or sells
+    if cover_side and present and present[0].get("side") == cover_side and float(tehran_weight) > 1e-6:
+        chosen = _take_from_overlap(present, float(tehran_weight))
+        if chosen:
+            return {"accept": chosen, "held": held, "skipped_reason": None, "from_tehran": True}
+        return {
+            "accept": [],
+            "held": held,
+            "skipped_reason": "larger_than_tehran",
+            "from_tehran": False,
+        }
+    return {"accept": [], "held": held, "skipped_reason": "one_side", "from_tehran": False}
+
+
+def _take_from_overlap(rows: list[dict], weight: float) -> list[dict]:
+    """Whole orders that fit in the open Tehran grams, in desk order."""
+    remaining = float(weight)
+    chosen = []
+    for row in rows:
+        w = float(row.get("weight") or 0)
+        if w > 1e-9 and w <= remaining + 1e-6:
+            chosen.append(row)
+            remaining -= w
+    return chosen
 
 
 def net_overlap(buy_open: float, sell_open: float) -> tuple[float, str]:
@@ -123,6 +158,7 @@ def build_message(
     overlap_weight: float,
     overlap_direction: str,
     matched: float,
+    from_tehran: bool = False,
 ) -> str:
     parts: list[str] = []
     if accepted:
@@ -136,8 +172,12 @@ def build_message(
             f"{_fa_int(len(sell_rows))} فروش به جمع {_fa_g(sell_w)} گرم. "
             f"تهاتر داخلی {_fa_g(matched)} گرم."
         )
+        if from_tehran:
+            parts.append("این وزن از مانده باز تهران کم شد.")
     elif skipped_reason == "one_side":
         parts.append("هر دو سمت خرید و فروش لازم است. ربات صبر می‌کند و چیزی را تایید نمی‌کند.")
+    elif skipped_reason == "larger_than_tehran":
+        parts.append("وزن معامله از مانده باز تهران بیشتر است. ربات آن را تایید نمی‌کند.")
     elif skipped_reason == "price_only":
         parts.append("معاملات در انتظار تغییر مظنه دارند و کنار گذاشته شده‌اند.")
     elif skipped_reason == "accept_failed":
@@ -205,7 +245,9 @@ def _tick(db: Session) -> dict:
         rows.append(row)
         briefs[order.id] = _brief(order, row)
 
-    plan = plan_tick(rows)
+    cover_buy, cover_sell, _, _ = _book_open(db)
+    cover_w, cover_dir = net_overlap(cover_buy, cover_sell)
+    plan = plan_tick(rows, tehran_weight=cover_w, tehran_direction=cover_dir)
     accepted_briefs = []
     errors = []
     for row in plan["accept"]:
@@ -235,6 +277,7 @@ def _tick(db: Session) -> dict:
         overlap_weight=overlap_w,
         overlap_direction=overlap_dir,
         matched=matched,
+        from_tehran=bool(plan.get("from_tehran")) and bool(accepted_briefs),
     )
     if coins:
         message += f" {_fa_int(len(coins))} سفارش سکه را ربات دست نمی‌زند."
