@@ -77,6 +77,7 @@ class ExpertHedgeOut(BaseModel):
     created_at: datetime
     tahesab_factor_code: Optional[str] = None
     tahesab_sync_needed: bool = False
+    book: Optional[str] = None
 
 
 class ExpertHedgeCreateIn(BaseModel):
@@ -87,6 +88,7 @@ class ExpertHedgeCreateIn(BaseModel):
     side: Optional[str] = None  # buy_from_dealer | sell_to_dealer
     weight_gram18: Optional[float] = None  # defaults to full order weight when order-linked
     price_mesghal17: Optional[float] = None  # فی مثقال معامله با تهران
+    book: Optional[str] = None  # abshode | kartkhan | motaferaghe
     note: Optional[str] = None
 
 
@@ -102,6 +104,18 @@ class ExpertSuggestedCover(BaseModel):
     side: str  # buy_from_dealer | sell_to_dealer
     weight_gram18: float
     net_direction: str  # sell_to_tehran | buy_from_tehran
+    book: str = "abshode"
+
+
+class ExpertBookTotals(BaseModel):
+    key: str
+    title: str
+    net_weight: float = 0.0
+    net_direction: str = "balanced"
+    open_buy_weight: float = 0.0
+    open_sell_weight: float = 0.0
+    matched_weight: float = 0.0
+    suggested_cover: Optional[ExpertSuggestedCover] = None
 
 
 class ExpertUncoveredPending(BaseModel):
@@ -126,12 +140,14 @@ class ExpertDeskTotals(BaseModel):
     open_sell_weight: float = 0.0
     matched_weight: float = 0.0  # internal buy/sell offset in the session
     suggested_cover: Optional[ExpertSuggestedCover] = None
+    books: list[ExpertBookTotals] = []
     uncovered_pending: ExpertUncoveredPending = ExpertUncoveredPending()
 
 
 class ExpertBotOrderBrief(BaseModel):
     id: str
     side: str
+    kind: Optional[str] = None
     weight_gram18: float = 0.0
     customer_name: Optional[str] = None
     customer_code: Optional[str] = None

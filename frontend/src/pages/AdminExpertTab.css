@@ -264,13 +264,20 @@
 /* ---- stats ---- */
 .expert-stats {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
   position: sticky;
   top: 0;
   z-index: 5;
   background: var(--bg);
   padding-bottom: 2px;
+}
+
+.expert-books {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  margin-top: 16px;
 }
 
 .expert-stat {
@@ -1243,13 +1250,11 @@
     display: block;
     margin: 0;
   }
-  .expert-stats {
-    grid-template-columns: 1fr 1fr;
+  .expert-stats,
+  .expert-books {
+    grid-template-columns: 1fr;
     gap: 10px;
     position: static;
-  }
-  .expert-stat--balance {
-    grid-column: 1 / -1;
   }
   .expert-queues {
     grid-template-columns: 1fr;

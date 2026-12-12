@@ -311,6 +311,7 @@ export default function AdminExpertTab({ refreshSignal }) {
     weight: "",
     price: "",
     note: "",
+    book: "abshode",
   });
   const [reportDate, setReportDate] = useState(() => tehranYesterdayKey());
   const [report, setReport] = useState(null);
@@ -478,6 +479,7 @@ export default function AdminExpertTab({ refreshSignal }) {
         weightGram18: Number(freeHedge.weight),
         priceMesghal17: Number(freeHedge.price),
         note: freeHedge.note,
+        book: freeHedge.book || "abshode",
       });
       setFreeHedge((f) => ({ ...f, weight: "", price: "", note: "" }));
       reload();
@@ -499,17 +501,6 @@ export default function AdminExpertTab({ refreshSignal }) {
   }
 
   const totals = desk?.totals;
-  const netDirLabel = useMemo(() => {
-    if (!totals) return "";
-    const left = fa(Math.abs(totals.net_weight), { maximumFractionDigits: 3 });
-    if (totals.net_direction === "sell_to_tehran") {
-      return `${left} گرم مانده — فروش به آبشده تهران`;
-    }
-    if (totals.net_direction === "buy_from_tehran") {
-      return `${left} گرم کسری — خرید از آبشده تهران`;
-    }
-    return "بالانس برقرار است";
-  }, [totals]);
 
   const suggestedCover = useMemo(() => {
     if (!totals) return null;
@@ -579,15 +570,18 @@ export default function AdminExpertTab({ refreshSignal }) {
         (suggestedCover && suggestedCover.weight_gram18 > 1e-6))
   );
 
-  function applySuggestedCover() {
-    if (!suggestedCover) return;
+  function applySuggestedCover(cover) {
+    const chosen = cover || suggestedCover;
+    if (!chosen) return;
     const dealers = (desk?.dealers || []).filter((d) => d.is_active);
+    const bookTitle = (totals.books || []).find((b) => b.key === (chosen.book || "abshode"))?.title;
     setFreeHedge((f) => ({
       ...f,
-      side: suggestedCover.side,
-      weight: String(Number(suggestedCover.weight_gram18.toFixed(3))),
+      book: chosen.book || "abshode",
+      side: chosen.side,
+      weight: String(Number(chosen.weight_gram18.toFixed(3))),
       dealerId: f.dealerId || dealers[0]?.id || "",
-      note: f.note || "پوشش مانده میز",
+      note: f.note || `پوشش مانده ${bookTitle || "آبشده"}`,
     }));
     requestAnimationFrame(() => {
       freeHedgeRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
@@ -609,7 +603,17 @@ export default function AdminExpertTab({ refreshSignal }) {
     suggestedCover?.side === "buy_from_dealer" ? "خرید از آبشده تهران" : "فروش به آبشده تهران";
 
   const groupName = desk.abshode_sellers_group || "آبشده فروش";
-  const balanceOk = totals.net_direction === "balanced" || Math.abs(Number(totals.net_weight) || 0) < 1e-6;
+  const books = totals.books?.length
+    ? totals.books
+    : [
+        {
+          key: "abshode",
+          title: "آبشده",
+          net_weight: totals.net_weight,
+          net_direction: totals.net_direction,
+          suggested_cover: suggestedCover,
+        },
+      ];
   const bot = desk.bot || { enabled: false, message: "", history: [], held_price: [], accepted: [], overlap: {} };
   const heldIds = new Set((bot.held_price || []).map((row) => row.id));
   const overlapDir =
@@ -642,10 +646,10 @@ export default function AdminExpertTab({ refreshSignal }) {
         <div className="expert-bot__copy">
           <strong>ربات تهاتر</strong>
           <p>
-            وقتی خرید و فروش با هم روی یک مظنه باشند، ربات هر دو را تایید می‌کند. اگر فروش متفرقه و
-            فروش آبشده هر دو باشند، اول متفرقه به خریدار می‌رسد. وزن متفرقه با عیار زیر به ۷۵۰ تبدیل
-            می‌شود. باقی فروش همپوشانی تهران است و پوشش را دستی ثبت می‌کنید. ته‌حساب خرید متفرقه را
-            همچنان با وزن فیزیکی و عیار ۷۴۰ می‌فرستد.
+            ربات فقط همان مظنه را جفت می‌کند. اولویت با آبشده است، بعد نقد کارتخوان، و در آخر
+            متفرقه. مانده همان قیمت از سفارش در صف جلوتر است؛ مانده قیمت دیگر جلو نمی‌زند. وزن
+            متفرقه با عیار زیر به ۷۵۰ تبدیل می‌شود. هر مانده پوشش جدا دارد و پوشش را دستی ثبت
+            می‌کنید. ته‌حساب خرید متفرقه را با وزن فیزیکی و عیار ۷۴۰ می‌فرستد.
           </p>
         </div>
         <MotaferagheAyarControl
@@ -736,39 +740,57 @@ export default function AdminExpertTab({ refreshSignal }) {
             <b>{fa(totals.sell.count)}</b> سفارش در انتظار
           </small>
         </article>
-        <article className={`expert-stat expert-stat--balance expert-stat--${totals.net_direction}`}>
-          <div className="expert-stat__label">
-            مانده برای تهران <Icon name="shield" />
-          </div>
-          <div className="expert-stat__value">
-            {fa(Math.abs(totals.net_weight), { maximumFractionDigits: 3 })} <span>گرم ۱۸</span>
-          </div>
-          <small>
-            {balanceOk ? (
-              <>
-                <i className="expert-status-dot" />
-                بالانس برقرار است
-              </>
-            ) : (
-              netDirLabel
-            )}
-            {totals.matched_weight > 0 && (
-              <> · تهاتر داخلی {fa(totals.matched_weight, { maximumFractionDigits: 3 })} g</>
-            )}
-          </small>
-          {suggestedCover && (
-            <button type="button" className="expert-btn expert-btn--cover" onClick={applySuggestedCover}>
-              پوشش مانده · {fa(suggestedCover.weight_gram18, { maximumFractionDigits: 3 })} g
-            </button>
-          )}
-        </article>
+      </section>
+
+      <section className="expert-books" aria-label="مانده پوشش">
+        {books.map((book) => {
+          const balanced = book.net_direction === "balanced" || Math.abs(Number(book.net_weight) || 0) < 1e-6;
+          const dir = book.net_direction === "sell_to_tehran"
+            ? "فروش به آبشده تهران"
+            : book.net_direction === "buy_from_tehran"
+              ? "خرید از آبشده تهران"
+              : "";
+          return (
+            <article
+              key={book.key}
+              className={`expert-stat expert-stat--balance expert-stat--${book.net_direction || "balanced"}`}
+            >
+              <div className="expert-stat__label">
+                مانده {book.title} <Icon name="shield" />
+              </div>
+              <div className="expert-stat__value">
+                {fa(Math.abs(book.net_weight || 0), { maximumFractionDigits: 3 })} <span>گرم ۱۸</span>
+              </div>
+              <small>
+                {balanced ? (
+                  <>
+                    <i className="expert-status-dot" />
+                    بالانس برقرار است
+                  </>
+                ) : (
+                  `${fa(Math.abs(book.net_weight || 0), { maximumFractionDigits: 3 })} گرم — ${dir}`
+                )}
+              </small>
+              {book.suggested_cover && (
+                <button
+                  type="button"
+                  className="expert-btn expert-btn--cover"
+                  onClick={() => applySuggestedCover(book.suggested_cover)}
+                >
+                  پوشش مانده · {fa(book.suggested_cover.weight_gram18, { maximumFractionDigits: 3 })} g
+                </button>
+              )}
+            </article>
+          );
+        })}
       </section>
 
       <div className="expert-explanation">
         <Icon name="alert" />
         <p>
-          کارت خرید/فروش فقط <b>در انتظار</b> را نشان می‌دهد. مانده پوشش تهران فقط بعد از تایید
-          معامله تغییر می‌کند. پس از پوشش تهران، مانده صفر می‌شود.
+          کارت خرید/فروش فقط <b>در انتظار</b> را نشان می‌دهد. هر مانده جدا است: آبشده، نقد
+          کارتخوان، و متفرقه. فقط بعد از تایید معامله تغییر می‌کند و پوشش همان مانده را صفر
+          می‌کند.
         </p>
         <details>
           <summary>توضیح بیشتر</summary>
@@ -963,6 +985,18 @@ export default function AdminExpertTab({ refreshSignal }) {
                     {d.tahesab_moshtari_id != null ? ` (#${d.tahesab_moshtari_id})` : ""}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label>
+              مانده
+              <select
+                value={freeHedge.book || "abshode"}
+                onChange={(e) => setFreeHedge((f) => ({ ...f, book: e.target.value }))}
+                aria-label="مانده"
+              >
+                <option value="abshode">آبشده</option>
+                <option value="kartkhan">نقد کارتخوان</option>
+                <option value="motaferaghe">متفرقه</option>
               </select>
             </label>
             <label>

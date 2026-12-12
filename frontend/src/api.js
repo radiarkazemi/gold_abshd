@@ -633,7 +633,7 @@ export async function updateTehranDealer(dealerId, payload) {
   return res.json();
 }
 
-export async function createExpertHedge({ dealerId, relatedOrderId, side, weightGram18, priceMesghal17, note }) {
+export async function createExpertHedge({ dealerId, relatedOrderId, side, weightGram18, priceMesghal17, note, book }) {
   const res = await fetch(`${API_BASE}/api/admin/expert/hedges`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
@@ -643,6 +643,7 @@ export async function createExpertHedge({ dealerId, relatedOrderId, side, weight
       side: side || null,
       weight_gram18: weightGram18 == null || weightGram18 === "" ? null : Number(weightGram18),
       price_mesghal17: priceMesghal17 == null || priceMesghal17 === "" ? null : Number(priceMesghal17),
+      book: book || null,
       note: note || null,
     }),
   });
