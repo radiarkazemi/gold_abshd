@@ -1087,7 +1087,7 @@ def test_tahesab_groups_create_missing_roles_and_keep_fees():
     assert stats["removed"] == []
 
 
-def test_refresh_removes_categories_missing_from_tahesab():
+def test_refresh_keeps_categories_already_on_customers():
     kept = SimpleNamespace(
         id="keep",
         name="همکار ویترین دار",
@@ -1133,13 +1133,13 @@ def test_refresh_removes_categories_missing_from_tahesab():
 
     stats = tahesab.ensure_roles_from_group_names(FakeDB(), ["همکار ويترين دار"])
     assert stats["existing"] == ["همکار ویترین دار"]
-    assert stats["removed"] == ["خانگی ویژه"]
+    assert stats["removed"] == []
     assert stats["created"] == []
     assert kept.commission_value == 10000
     assert kept.price_label_mode == "gram18_only"
-    assert member.role_id is None
-    assert deleted_roles == ["خانگی ویژه"]
-    assert deleted_fees == ["PriceCardCommission"]
+    assert member.role_id == "stale"
+    assert deleted_roles == []
+    assert deleted_fees == []
 
 
 def test_customer_list_matches_existing_categories_only():
@@ -1155,10 +1155,19 @@ def test_customer_list_matches_existing_categories_only():
     unknown_n, unknown_role, unknown_created = _apply_one_group(
         4001, "صندوق", "kept-vitrin", ["همکار ویترین دار", "کاربر خانگی"]
     )
-    assert seller_n == 1 and seller_role == "role-آبشده فروشان" and seller_created == []
-    assert home_n == 1 and home_role == "role-کاربر خانگی" and home_created == []
+    assert seller_n == 0 and seller_role == "old-seller" and seller_created == []
+    assert home_n == 0 and home_role == "old-home" and home_created == []
     assert default_n == 0 and default_role == "kept-home" and default_created == []
     assert unknown_n == 0 and unknown_role == "kept-vitrin" and unknown_created == []
+
+
+def test_empty_category_is_filled_from_the_tahesab_group():
+    updated, role_id, created = _apply_one_group(
+        1032, "آبشده فروشان", None, ["آبشده فروشان", "همکار ویترین دار"]
+    )
+    assert updated == 1
+    assert role_id == "role-آبشده فروشان"
+    assert created == []
 
 
 @patch("app.services.tahesab.sync_unsynced_users_to_tahesab", return_value=2)
