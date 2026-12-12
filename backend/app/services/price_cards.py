@@ -943,6 +943,7 @@ def _role_commissions_for_card(
     goldbridge_item_id: int,
     roles: list,
     overrides: dict | None = None,
+    user_counts: dict | None = None,
 ) -> list[dict]:
     from app.models_db import PriceCardCommission
 
@@ -969,6 +970,7 @@ def _role_commissions_for_card(
             "can_order": bool(ov.can_order) if ov else True,
             "is_visible": bool(getattr(ov, "is_visible", True)) if ov else True,
             "is_override": ov is not None,
+            "user_count": int((user_counts or {}).get(role.id, 0)),
         })
     return result
 
@@ -984,7 +986,14 @@ def list_admin_cards(db: Session) -> list[dict]:
     existing = {c.goldbridge_item_id: c for c in existing_rows}
     _hydrate_manual_quotes_from_cards(existing_rows)
     _store_card_snapshots(existing_rows)
+    from app.models_db import User
+    from sqlalchemy import func
+
     roles = db.query(Role).order_by(Role.name).all()
+    user_counts = {
+        role_id: count
+        for role_id, count in db.query(User.role_id, func.count(User.id)).group_by(User.role_id).all()
+    }
     commissions_by_item: dict[int, dict] = {}
     for row in db.query(PriceCardCommission).all():
         commissions_by_item.setdefault(row.goldbridge_item_id, {})[row.role_id] = row
@@ -1016,7 +1025,7 @@ def list_admin_cards(db: Session) -> list[dict]:
             "price_source": effective["price_source"] if effective else "unavailable",
             "mirrored_source_mode": (effective or {}).get("mirrored_source_mode"),
             "sort_order": card.sort_order if card else 0,
-            "role_commissions": _role_commissions_for_card(db, item_id, roles, commissions_by_item.get(item_id, {})),
+            "role_commissions": _role_commissions_for_card(db, item_id, roles, commissions_by_item.get(item_id, {}), user_counts),
         })
 
     for item_id, card in existing.items():
@@ -1056,7 +1065,7 @@ def list_admin_cards(db: Session) -> list[dict]:
                 "price_source": "unavailable",
                 "mirrored_source_mode": None,
                 "sort_order": card.sort_order,
-                "role_commissions": _role_commissions_for_card(db, item_id, roles, commissions_by_item.get(item_id, {})),
+                "role_commissions": _role_commissions_for_card(db, item_id, roles, commissions_by_item.get(item_id, {}), user_counts),
             })
             continue
         result.append({
@@ -1085,7 +1094,7 @@ def list_admin_cards(db: Session) -> list[dict]:
             "price_source": effective.get("price_source", "mirrored"),
             "mirrored_source_mode": effective.get("mirrored_source_mode"),
             "sort_order": card.sort_order,
-            "role_commissions": _role_commissions_for_card(db, item_id, roles, commissions_by_item.get(item_id, {})),
+            "role_commissions": _role_commissions_for_card(db, item_id, roles, commissions_by_item.get(item_id, {}), user_counts),
         })
 
     result.sort(key=lambda c: (c.get("sort_order") or 0, c.get("goldbridge_item_id") or 0))
