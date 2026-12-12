@@ -596,6 +596,19 @@ def test_sync_motaferaghe_mazaneh_from_gram_when_mesghal_missing(mock_sync_user,
     assert kwargs["mablagh_kol"] == 24.33 * 263_644_647 * 10
 
 
+def test_motaferaghe_commission_is_added_on_top_of_the_main_customer_buy():
+    from app.gold_conversion import motaferaghe_customer_gram
+
+    # Main raw 110,750,000. همکار ویترین دار buy fee 20,000 makes خرید مشتری
+    # 110,770,000. متفرقه adds its own 20,000, then ÷ 4.39.
+    customer_gram, final = motaferaghe_customer_gram(
+        110_750_000, "fixed", 20_000, "fixed", 20_000
+    )
+    assert abs(customer_gram - 110_770_000 / 4.39) < 1e-4
+    assert abs(final - (110_770_000 + 20_000) / 4.39) < 1e-4
+    assert round(final) == 25_236_902
+
+
 def test_motaferaghe_weight_converts_740_to_750_then_mesghal17():
     from app.gold_conversion import (
         MOTAFEREGHE_TO_GRAM18,

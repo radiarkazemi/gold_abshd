@@ -47,8 +47,9 @@ from app.models_db import (
 )
 from app.config import settings
 from app.gold_conversion import (
+    MOTAFEREGHE_TO_GRAM18,
     mesghal17_to_gram18,
-    motaferaghe_to_gram18,
+    motaferaghe_customer_gram,
     motaferaghe_weight_to_ayar750,
 )
 from app.schemas.order import OrderOut
@@ -69,21 +70,28 @@ def _price_gold_order(
     commission_type: str,
     commission_value: float,
     user: User,
+    source_commission_type: str = "fixed",
+    source_commission_value: float = 0.0,
 ) -> tuple[float, float, float]:
     """Return (mesghal17_raw, mesghal17_final, price_at_submit_gram18_or_coin).
 
-    متفرقه بفروشید: base = id:1 buy, final_mesghal = base + commission,
-    gram18 = final_mesghal / 4.39.
+    متفرقه بفروشید: customer buy of the main card, plus this card's
+    commission, then ÷ 4.39.
 
     نقد کارتخوان بخرید: base = id:1 buy, final = (base + commission) + 100_000.
     """
     if price_cards.is_motaferaghe_card(goldbridge_item_id):
-        # Always price from the mirrored BUY quote (sell side of this card).
+        # Customer buy of the main card, plus this card's commission, then ÷ 4.39.
         raw = float(raw_item["buy"])
-        commission = commission_amount(raw, commission_type, commission_value)
-        # Special: commission is ADDED even for بفروشید.
-        final_mesghal = raw + commission
-        return raw, final_mesghal, motaferaghe_to_gram18(final_mesghal)
+        _gram, final_gram = motaferaghe_customer_gram(
+            raw,
+            source_commission_type,
+            source_commission_value,
+            commission_type,
+            commission_value,
+        )
+        final_mesghal = final_gram * MOTAFEREGHE_TO_GRAM18
+        return raw, final_mesghal, final_gram
 
     if price_cards.is_naghd_kartkhan_card(goldbridge_item_id):
         raw = float(raw_item["buy"])
@@ -220,8 +228,12 @@ def create_order(db: Session, user: User, side: str, amount_type: str, value: fl
         if amount_type == "count":
             raise HTTPException(status_code=400, detail="این کارت بر اساس وزن یا مبلغ سفارش داده می‌شود، نه تعداد")
 
+        source_type, source_buy = price_cards.source_buy_commission_for_user(
+            db, user, goldbridge_item_id
+        )
         mesghal17_raw_price, mesghal17_price, price_at_submit = _price_gold_order(
-            raw_item, side, goldbridge_item_id, commission_type, commission_value, user
+            raw_item, side, goldbridge_item_id, commission_type, commission_value, user,
+            source_type, source_buy,
         )
         final_price = mesghal17_price
 
@@ -611,8 +623,12 @@ def resubmit_order_at_new_price(db: Session, order_id: str, user: User) -> Order
         )
         price_at_submit = final_price
     else:
+        source_type, source_buy = price_cards.source_buy_commission_for_user(
+            db, user, order.goldbridge_item_id
+        )
         mesghal17_raw_price, final_price, price_at_submit = _price_gold_order(
-            raw_item, side, order.goldbridge_item_id, commission_type, commission_value, user
+            raw_item, side, order.goldbridge_item_id, commission_type, commission_value, user,
+            source_type, source_buy,
         )
 
     order.price_at_submit = price_at_submit

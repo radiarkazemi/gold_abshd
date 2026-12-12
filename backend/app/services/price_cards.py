@@ -1242,6 +1242,23 @@ def set_card_role_commission(
     db.commit()
 
 
+def source_buy_commission_for_user(db: Session, user, goldbridge_item_id: int) -> tuple[str, float]:
+    """Buy commission of the card this one mirrors, after the main-card redirect.
+
+    متفرقه prices from the main card's customer buy, which already includes
+    this fee, and then adds its own commission on top.
+    """
+    if not is_motaferaghe_card(goldbridge_item_id):
+        return "fixed", 0.0
+    card = get_card_state(db, goldbridge_item_id)
+    stored = getattr(card, "price_source_item_id", None) if card else None
+    if not stored:
+        return "fixed", 0.0
+    source_id = _redirect_default_source(int(stored))
+    commission_type, buy_value, _sell_value = resolve_commission_for_user(db, user, source_id)
+    return commission_type, buy_value
+
+
 def resolve_commission_for_user(db: Session, user, goldbridge_item_id: int) -> tuple[str, float, float]:
     """Return (commission_type, buy_value, sell_value). One-sided cards
     and older rows still have a single stored value, copied to both."""
@@ -1368,7 +1385,7 @@ def get_enabled_cards_for_broadcast(db: Session | None = None) -> list[dict]:
         sell = item["sell"]
         if is_gold and is_motaferaghe_card(card.goldbridge_item_id):
             # Raw (pre-commission) گرم۱۸ uses the متفرقه divisor; commission
-            # is applied client/server as (price + commission) / 4.39.
+            # is applied client/server as (main customer buy + commission) / 4.39.
             gram18_buy = motaferaghe_to_gram18(buy)
             gram18_sell = motaferaghe_to_gram18(sell)
             pricing_mode = "motaferaghe_sell"
