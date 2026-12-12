@@ -66,9 +66,14 @@ def gram18_to_motaferaghe_mesghal17(gram_weight: float) -> float:
     return float(gram_weight) / MOTAFEREGHE_TO_GRAM18
 
 
+def weight_at_ayar_to_750(weight: float, ayar: float) -> float:
+    """Physical grams at ``ayar`` → the same gold as عیار 750."""
+    return float(weight) * float(ayar) / ABSHODE_AYAR
+
+
 def motaferaghe_weight_to_ayar750(weight_740: float) -> float:
     """Convert a 740-ayar weight into the equivalent 750-ayar (گرم ۱۸) weight."""
-    return float(weight_740) * MOTAFEREGHE_AYAR / ABSHODE_AYAR
+    return weight_at_ayar_to_750(weight_740, MOTAFEREGHE_AYAR)
 
 
 def motaferaghe_vazn_mesghal17(gram_weight_740: float) -> float:

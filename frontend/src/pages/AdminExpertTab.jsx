@@ -9,6 +9,7 @@ import {
   createExpertHedge,
   deleteExpertHedge,
   setExpertBotEnabled,
+  setMotaferagheAyar,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -150,6 +151,54 @@ function DealerAssignInline({ order, dealers, busy, onAssign }) {
   );
 }
 
+function MotaferagheAyarControl({ ayar, onSaved }) {
+  const [value, setValue] = useState(ayar == null ? "745" : String(ayar));
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (ayar != null) setValue(String(ayar));
+  }, [ayar]);
+
+  return (
+    <form
+      className="expert-ayar"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const next = Number(value);
+        if (!Number.isFinite(next) || next < 700 || next > 750) {
+          alert("عیار متفرقه باید بین ۷۰۰ و ۷۵۰ باشد");
+          return;
+        }
+        setBusy(true);
+        try {
+          await setMotaferagheAyar(next);
+          onSaved();
+        } catch (e) {
+          alert(e.message || "ذخیره عیار ناموفق بود");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label>
+        عیار متفرقه
+        <input
+          type="number"
+          min="700"
+          max="750"
+          step="1"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      </label>
+      <button type="submit" className="expert-btn" disabled={busy}>
+        ذخیره عیار
+      </button>
+      <span>وزن میز و ربات = وزن فیزیکی × این عیار ÷ ۷۵۰. ته‌حساب همان وزن را با عیار ۷۴۰ ثبت می‌کند.</span>
+    </form>
+  );
+}
+
 function CompactOrderCard({
   order,
   dealers,
@@ -159,9 +208,12 @@ function CompactOrderCard({
   onAssign,
   botHeld,
 }) {
-  const openHedge = Math.max(0, Number(order.open_hedge_weight ?? orderGoldWeight(order)));
+  const isMotaferaghe = Number(order.goldbridge_item_id) === 900001;
+  const shownWeight = Number(order.weight_gram18 ?? orderGoldWeight(order));
+  const openHedge = Math.max(0, Number(order.open_hedge_weight ?? shownWeight));
   const uncovered = openHedge > 1e-6;
   const held = Boolean(botHeld);
+  const quote = order.mesghal17_price_at_submit;
   return (
     <article
       className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held ? " expert-card--held" : ""}`}
@@ -187,20 +239,16 @@ function CompactOrderCard({
           </strong>
         </div>
         <div>
-          <span className="expert-card__label">وزن</span>
-          <strong>{fa(orderGoldWeight(order), { maximumFractionDigits: 3 })} g</strong>
+          <span className="expert-card__label">{isMotaferaghe ? "وزن عیار ۷۵۰" : "وزن"}</span>
+          <strong>{fa(shownWeight, { maximumFractionDigits: 3 })} g</strong>
         </div>
         <div>
           <span className="expert-card__label">مبلغ</span>
           <strong>{fa(Math.round(orderTotalMoney(order)))}</strong>
         </div>
         <div>
-          <span className="expert-card__label">فی مثقال</span>
-          <strong>
-            {order.mesghal17_price_at_submit
-              ? fa(Math.round(order.mesghal17_price_at_submit))
-              : "—"}
-          </strong>
+          <span className="expert-card__label">{isMotaferaghe ? "مظنه" : "فی مثقال"}</span>
+          <strong>{quote ? fa(Math.round(quote)) : "—"}</strong>
         </div>
       </div>
 
@@ -589,10 +637,16 @@ export default function AdminExpertTab({ refreshSignal }) {
         <div className="expert-bot__copy">
           <strong>ربات تهاتر</strong>
           <p>
-            وقتی خرید و فروش با هم روی میز باشند، ربات هر دو را تایید می‌کند و همپوشانی تهران را اعلام
-            می‌کند. پوشش تهران و رد معامله دستی است. معامله‌ای که مظنه‌اش عوض شده کنار می‌ماند.
+            وقتی خرید و فروش با هم روی یک مظنه باشند، ربات هر دو را تایید می‌کند. اگر فروش متفرقه و
+            فروش آبشده هر دو باشند، اول متفرقه به خریدار می‌رسد. وزن متفرقه با عیار زیر به ۷۵۰ تبدیل
+            می‌شود. باقی فروش همپوشانی تهران است و پوشش را دستی ثبت می‌کنید. ته‌حساب خرید متفرقه را
+            همچنان با وزن فیزیکی و عیار ۷۴۰ می‌فرستد.
           </p>
         </div>
+        <MotaferagheAyarControl
+          ayar={desk.motaferaghe_ayar}
+          onSaved={reload}
+        />
         {bot.enabled && (
           <div className="expert-bot__status">
             <p className="expert-bot__overlap">

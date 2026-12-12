@@ -107,6 +107,31 @@
   border-color: color-mix(in srgb, var(--buy) 45%, var(--hairline));
 }
 
+.expert-ayar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  font-size: 12px;
+}
+
+.expert-ayar label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.expert-ayar input {
+  width: 72px;
+  padding: 4px 6px;
+}
+
+.expert-ayar span {
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
 .expert-bot__copy strong {
   display: block;
   font-size: 13px;
