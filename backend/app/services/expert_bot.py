@@ -1,21 +1,20 @@
 """
 Expert-desk bot.
 
-While the switch is on, pending gold buys and sells that still match the
-quote the customer locked are accepted together so they net. The leftover
-grams are announced as همپوشانی تهران. The bot never creates that Tehran
-hedge and never rejects an order.
+While the switch is on, pending gold buys and sells at the same market
+quote are accepted together. The buy price and the sell price differ by
+the customer's commission; that spread is not تغییر مظنه. The leftover
+grams are announced as همپوشانی تهران (پوشش تهران). The bot never creates
+that hedge and never rejects an order.
 
-A pending order whose live مثقال ۱۷ quote has moved (or cannot be read)
-is left on the desk until someone taps تایید برای بات. That flag lets the
-next pass count it immediately, and the countdown restarts so a lone
-order is not dropped while the bot waits for the other side.
+A pending order whose live مثقال ۱۷ quote has moved by more than that
+commission is left on the desk. A person accepts it or rejects it with
+رد مظنه. The bot does not pull a moved quote in.
 
 A lone order is also accepted when it reduces today's unhedged Tehran
 overlap. Example: 15g still to sell to Tehran, then a 10g customer buy
 is accepted and that overlap becomes 5g. The bot still does not create
 the Tehran hedge. An order larger than the open overlap stays pending.
-Reject and رد مظنه stay manual.
 """
 import asyncio
 import json
@@ -92,7 +91,8 @@ def plan_tick(
     are accepted together. With only one side, orders that fit inside
     today's unhedged Tehran overlap are accepted and that overlap shrinks.
     A customer buy reduces فروش به تهران; a customer sell reduces خرید از تهران.
-    Changed and unknown quotes are held either way.
+    A quote that moved by more than the customer's commission is held.
+    Unknown quotes are held either way.
     """
     held = []
     buys = []
@@ -350,7 +350,7 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
 
 
 def allow_order_for_bot(db: Session, order_id: str) -> Order:
-    """Let the bot count a price-changed pending order in its net."""
+    """Kept for older clients. A moved quote is no longer pulled into the net."""
     from fastapi import HTTPException
 
     order = db.query(Order).filter(Order.id == order_id).first()
@@ -374,16 +374,27 @@ def allow_order_for_bot(db: Session, order_id: str) -> Order:
     return order
 
 
+def _commission_allowance(order: Order) -> float:
+    """Toman the shop added or subtracted for this customer. That gap is the known spread."""
+    raw = getattr(order, "mesghal17_raw_price_at_submit", None)
+    final = getattr(order, "mesghal17_price_at_submit", None)
+    if raw is None or final is None:
+        return 0.0
+    return abs(float(final) - float(raw))
+
+
 def _price_status(db: Session, order: Order) -> tuple[str, float | None]:
-    if getattr(order, "bot_include", False):
-        return "ok", _live_raw_price(db, order)
-    submitted = order.mesghal17_raw_price_at_submit
+    submitted = getattr(order, "mesghal17_raw_price_at_submit", None)
     live = _live_raw_price(db, order)
     if submitted is None or live is None:
         return "unknown", live
-    if round(float(live)) != round(float(submitted)):
-        return "changed", live
-    return "ok", live
+    gap = abs(round(float(live)) - round(float(submitted)))
+    # Buy 111,040,000 and sell 110,870,000 are the same market: the
+    # difference is this customer's commission, not تغییر مظنه.
+    # A move larger than that fee stays for a person.
+    if gap <= _commission_allowance(order) + 1e-6:
+        return "ok", live
+    return "changed", live
 
 
 def _live_raw_price(db: Session, order: Order) -> float | None:

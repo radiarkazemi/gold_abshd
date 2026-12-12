@@ -179,7 +179,7 @@ def test_moved_live_quote_is_changed_status():
     assert live == 100_000_500
 
 
-def test_bot_hold_stays_active_after_the_countdown():
+def test_bot_flag_does_not_keep_an_order_after_the_countdown():
     from datetime import datetime, timedelta
     from app.models_db import OrderStatusEnum
     from app.services.orders import is_active_pending
@@ -189,15 +189,69 @@ def test_bot_hold_stays_active_after_the_countdown():
         bot_include=True,
         pending_deadline_at=datetime.utcnow() - timedelta(seconds=5),
     )
-    assert is_active_pending(order) is True
+    assert is_active_pending(order) is False
 
 
-def test_bot_include_lets_a_moved_quote_into_the_net():
-    order = SimpleNamespace(mesghal17_raw_price_at_submit=100_000_000, bot_include=True)
-    with patch.object(expert_bot, "_live_raw_price", return_value=101_000_000):
+def test_known_buy_and_sell_spread_is_the_same_quote():
+    """طاها buys at 111,040,000 and ساسی sells at 110,870,000.
+
+    The 170,000 between those customer prices is the commission on top of
+    the raw buy and sell. Each side is still the locked quote, so both
+    join the net. محمد buying at the same buy price joins too. The grams
+    that do not cancel stay as پوشش تهران.
+    """
+    buy = SimpleNamespace(
+        mesghal17_raw_price_at_submit=111_020_000,
+        mesghal17_price_at_submit=111_040_000,
+    )
+    sell = SimpleNamespace(
+        mesghal17_raw_price_at_submit=110_900_000,
+        mesghal17_price_at_submit=110_870_000,
+    )
+
+    def live(_db, order):
+        if order is buy:
+            return 111_040_000
+        return 110_870_000
+
+    with patch.object(expert_bot, "_live_raw_price", side_effect=live):
+        assert expert_bot._price_status(None, buy)[0] == "ok"
+        assert expert_bot._price_status(None, sell)[0] == "ok"
+
+    plan = expert_bot.plan_tick(
+        [
+            _row("taha", "buy", 26),
+            _row("sasi", "sell", 10),
+            _row("mohammad", "buy", 8),
+        ]
+    )
+    assert {r["id"] for r in plan["accept"]} == {"taha", "sasi", "mohammad"}
+    assert plan["held"] == []
+    weight, direction = expert_bot.net_overlap(34, 10)
+    assert direction == "buy_from_tehran"
+    assert abs(weight - 24) < 1e-9
+    text = expert_bot.build_message(
+        accepted=plan["accept"],
+        held=[],
+        skipped_reason=None,
+        overlap_weight=weight,
+        overlap_direction=direction,
+        matched=10,
+    )
+    assert "پوشش" in text or "همپوشانی" in text
+    assert "دستی" in text
+
+
+def test_quote_move_past_the_commission_stays_for_a_person():
+    order = SimpleNamespace(
+        mesghal17_raw_price_at_submit=111_020_000,
+        mesghal17_price_at_submit=111_040_000,
+        bot_include=True,
+    )
+    with patch.object(expert_bot, "_live_raw_price", return_value=111_200_000):
         status, live = expert_bot._price_status(None, order)
-    assert status == "ok"
-    assert live == 101_000_000
+    assert status == "changed"
+    assert live == 111_200_000
 
 
 def test_same_live_quote_is_ok():

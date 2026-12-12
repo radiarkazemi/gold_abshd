@@ -9,7 +9,6 @@ import {
   createExpertHedge,
   deleteExpertHedge,
   setExpertBotEnabled,
-  allowOrderForBot,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -18,7 +17,6 @@ import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
-import BotPriceAllowButton from "../components/BotPriceAllowButton";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -162,8 +160,6 @@ function CompactOrderCard({
   onAssign,
   liveCards,
   botHeld,
-  botOn,
-  onAllowBot,
 }) {
   const openHedge = Math.max(0, Number(order.open_hedge_weight ?? orderGoldWeight(order)));
   const uncovered = openHedge > 1e-6;
@@ -242,14 +238,6 @@ function CompactOrderCard({
         >
           رد مظنه
         </button>
-        <BotPriceAllowButton
-          order={order}
-          priceMove={priceMove || botHeld}
-          botOn={botOn}
-          busy={busyId === order.id}
-          onAllow={onAllowBot}
-          className="expert-btn expert-btn--bot"
-        />
         <DealerAssignInline
           order={order}
           dealers={dealers}
@@ -345,23 +333,6 @@ export default function AdminExpertTab({ refreshSignal }) {
       alert(e.message === "ADMIN_SESSION_EXPIRED" ? "نشست مدیر تمام شد" : e.message || "ربات عوض نشد");
     } finally {
       setBotBusy(false);
-    }
-  }
-
-  async function handleAllowBot(orderId) {
-    setBusyId(orderId);
-    setDesk((prev) => {
-      if (!prev) return prev;
-      const mark = (rows) => (rows || []).map((o) => (o.id === orderId ? { ...o, bot_include: true } : o));
-      return { ...prev, buy_orders: mark(prev.buy_orders), sell_orders: mark(prev.sell_orders) };
-    });
-    try {
-      await allowOrderForBot(orderId);
-      reload();
-    } catch (e) {
-      alert(e.message || "تایید برای ربات ناموفق بود");
-    } finally {
-      setBusyId(null);
     }
   }
 
@@ -819,8 +790,6 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onAssign={handleAssign}
                   liveCards={liveCards}
                   botHeld={heldIds.has(o.id)}
-                  botOn={Boolean(bot.enabled)}
-                  onAllowBot={handleAllowBot}
                 />
               ))
             )}
@@ -855,8 +824,6 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onAssign={handleAssign}
                   liveCards={liveCards}
                   botHeld={heldIds.has(o.id)}
-                  botOn={Boolean(bot.enabled)}
-                  onAllowBot={handleAllowBot}
                 />
               ))
             )}
