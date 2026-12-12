@@ -89,6 +89,10 @@ class LedgerDocOut(BaseModel):
     factor_code: str = ""
     created_at: Optional[str] = None
     zaman_sabt: Optional[str] = None
+    tarikh: str = ""
+    sh_factor: str = ""
+    no_kar: str = ""
+    fi: Optional[float] = None
     doc_type: str
     explanation: str = ""
     weight: float = 0.0

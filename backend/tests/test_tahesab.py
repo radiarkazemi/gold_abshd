@@ -1285,6 +1285,10 @@ def test_parse_asnad_rows_running_balance_and_full_app_sharh():
             "Factor_Code": "ga1",
             "NO": "فروش طلا",
             "ZamanSabt": "1405/07/14 17:26:32",
+            "Tarikh": "1405/07/14",
+            "Sh_Factor": 16190,
+            "No_Kar": None,
+            "Fi": "null",
             "Vazn": 2,
             "Mazaneh": 1156800000,
             "Mali": -534096680,
@@ -1315,6 +1319,10 @@ def test_parse_asnad_rows_running_balance_and_full_app_sharh():
     assert rows[0]["explanation"] == "اپ خرید طلا کد مشتری 1002 سفارش a183e7af"
     assert rows[0]["money"] == -53409668.0  # unscaled /10
     assert rows[0]["mazaneh"] == 115680000.0  # unscaled /10
+    assert rows[0]["tarikh"] == "1405/07/14"
+    assert rows[0]["sh_factor"] == "16190"
+    assert rows[0]["no_kar"] == ""
+    assert rows[0]["fi"] is None
     assert rows[1]["doc_type"] == "ورود متفرقه"
     assert rows[1]["weight"] == 24.33
     assert rows[1]["cash_balance"] == 638037758.0

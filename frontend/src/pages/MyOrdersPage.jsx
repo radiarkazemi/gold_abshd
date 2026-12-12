@@ -60,6 +60,7 @@ function formatDate(iso) {
 
 export default function MyOrdersPage() {
   const { user, logout } = useAuth();
+  const customerName = [user?.user_code, user?.full_name].filter(Boolean).join(" — ");
   const { theme, toggleTheme } = useTheme();
   const [orders, setOrders] = useState([]);
   const [ledgerDocs, setLedgerDocs] = useState([]);
@@ -266,6 +267,7 @@ export default function MyOrdersPage() {
                 priceLabelMode,
                 ledgerDocs: docs,
                 preferLedger: true,
+                customerName,
               });
             }}
           >
@@ -292,6 +294,7 @@ export default function MyOrdersPage() {
                 priceLabelMode,
                 ledgerDocs: docs,
                 preferLedger: true,
+                customerName,
               });
               setPreview({
                 title: `گزارش ته‌حساب (${fa(docs.length)})`,
@@ -301,6 +304,7 @@ export default function MyOrdersPage() {
                     priceLabelMode,
                     ledgerDocs: docs,
                     preferLedger: true,
+                    customerName,
                   }),
               });
             }}

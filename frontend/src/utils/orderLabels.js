@@ -224,6 +224,10 @@ export function normalizeTahesabLedgerDocs(ledgerDocs = []) {
       orderId: row.factor_code,
       created_at: row.created_at || null,
       zaman_sabt: row.zaman_sabt || null,
+      tarikh: row.tarikh || "",
+      shFactor: row.sh_factor == null ? "" : String(row.sh_factor),
+      noKar: row.no_kar || "",
+      fi: row.fi == null || row.fi === "" ? null : Number(row.fi),
       docType: row.doc_type || "—",
       sideShort: row.doc_type || "—",
       explanation: row.explanation || "",
@@ -238,7 +242,7 @@ export function normalizeTahesabLedgerDocs(ledgerDocs = []) {
       money: Math.round(Number(row.money) || 0),
       goldBalance: Number(row.gold_balance) || 0,
       cashBalance: Number(row.cash_balance) || 0,
-      kind: /پرداخت|دريافت|دریافت|واريز|واریز|طلب|بدهي|بدهی|برداشت|واريز نقد/.test(row.doc_type || "")
+      kind: /پرداخت|دريافت|دریافت|واريز|واریز|طلب|بدهي|بدهی|برداشت|حواله|وجه نقد/.test(row.doc_type || "")
         ? "payment"
         : "trade",
       status: "accepted",
