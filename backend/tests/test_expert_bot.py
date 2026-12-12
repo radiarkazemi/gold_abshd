@@ -20,12 +20,8 @@ def _row(oid, side, weight, price_status="ok", quote=100_000_000, kind="abshode"
     }
 
 
-def test_motaferaghe_sell_matches_the_buy_quote_ahead_of_abshode():
-    """متفرقه is priced from the main-card buy, so it lines up with that buy.
-
-    An آبشده sell still needs the board spread. When both sells are on
-    that مظنه, متفرقه is the sell the buyer is filled with first.
-    """
+def test_abshode_sell_fills_the_buyer_before_motaferaghe():
+    """Same مظنه: آبشده covers the buyer. متفرقه waits when it is not needed."""
     plan = expert_bot.plan_tick(
         [
             _row("buyer", "buy", 10, quote=110_750_000),
@@ -34,18 +30,110 @@ def test_motaferaghe_sell_matches_the_buy_quote_ahead_of_abshode():
         ],
         spread=120_000,
     )
+    assert {r["id"] for r in plan["accept"]} == {"buyer", "abshode"}
+    assert [r["id"] for r in plan["waiting"]] == ["scrap"]
+
+
+def test_larger_buyer_takes_abshode_then_motaferaghe():
+    plan = expert_bot.plan_tick(
+        [
+            _row("buyer", "buy", 20, quote=110_750_000),
+            _row("abshode", "sell", 10, quote=110_630_000),
+            _row("scrap", "sell", 10, quote=110_750_000, kind="motaferaghe"),
+        ],
+        spread=120_000,
+    )
     assert {r["id"] for r in plan["accept"]} == {"buyer", "abshode", "scrap"}
-    sells = [r["id"] for r in plan["accept"] if r["side"] == "sell"]
-    assert sells[0] == "scrap"
     text = expert_bot.build_message(
         accepted=plan["accept"],
         held=[],
         skipped_reason=None,
-        overlap_weight=10,
-        overlap_direction="sell_to_tehran",
-        matched=10,
+        overlap_weight=0,
+        overlap_direction="balanced",
+        matched=20,
     )
+    assert "آبشده" in text
     assert "متفرقه" in text
+
+
+def test_same_price_line_beats_a_different_price_remain():
+    """A leftover آبشده buy at another مظنه does not jump the in-line order."""
+    plan = expert_bot.plan_tick(
+        [
+            _row("seller", "sell", 10, quote=110_630_000),
+            _row("inline_buy", "buy", 10, quote=110_750_000),
+        ],
+        spread=120_000,
+        remains=[
+            {"side": "buy", "kind": "abshode", "weight": 18, "quote": 111_000_000},
+        ],
+    )
+    assert {r["id"] for r in plan["accept"]} == {"seller", "inline_buy"}
+
+
+def test_same_price_remain_is_used_before_the_line():
+    plan = expert_bot.plan_tick(
+        [
+            _row("seller", "sell", 10, quote=110_630_000),
+            _row("inline_buy", "buy", 10, quote=110_750_000),
+        ],
+        spread=120_000,
+        remains=[
+            {"side": "buy", "kind": "abshode", "weight": 10, "quote": 110_750_000},
+        ],
+    )
+    assert [r["id"] for r in plan["accept"]] == ["seller"]
+    assert [r["id"] for r in plan["waiting"]] == ["inline_buy"]
+
+
+def test_motaferaghe_remain_is_used_only_after_abshode():
+    covered = expert_bot.plan_tick(
+        [
+            _row("seller", "sell", 10, quote=110_630_000),
+            _row("scrap_buy", "buy", 10, quote=110_750_000, kind="motaferaghe"),
+        ],
+        spread=120_000,
+        remains=[
+            {"side": "buy", "kind": "abshode", "weight": 10, "quote": 110_750_000},
+        ],
+    )
+    assert [r["id"] for r in covered["accept"]] == ["seller"]
+    assert [r["id"] for r in covered["waiting"]] == ["scrap_buy"]
+
+    later = expert_bot.plan_tick(
+        [_row("seller", "sell", 10, quote=110_630_000)],
+        spread=120_000,
+        remains=[
+            {"side": "buy", "kind": "motaferaghe", "weight": 10, "quote": 110_750_000},
+        ],
+    )
+    assert [r["id"] for r in later["accept"]] == ["seller"]
+
+
+def test_abshode_buy_is_filled_before_a_kartkhan_buy():
+    plan = expert_bot.plan_tick(
+        [
+            _row("card", "buy", 10, quote=110_750_000, kind="kartkhan"),
+            _row("melt", "buy", 10, quote=110_750_000),
+            _row("abshode", "sell", 10, quote=110_630_000),
+        ],
+        spread=120_000,
+    )
+    assert {r["id"] for r in plan["accept"]} == {"melt", "abshode"}
+    assert [r["id"] for r in plan["waiting"]] == ["card"]
+
+
+def test_kartkhan_buy_uses_abshode_sell_before_motaferaghe():
+    plan = expert_bot.plan_tick(
+        [
+            _row("card", "buy", 8, quote=110_750_000, kind="kartkhan"),
+            _row("abshode", "sell", 8, quote=110_630_000),
+            _row("scrap", "sell", 8, quote=110_750_000, kind="motaferaghe"),
+        ],
+        spread=120_000,
+    )
+    assert {r["id"] for r in plan["accept"]} == {"card", "abshode"}
+    assert [r["id"] for r in plan["waiting"]] == ["scrap"]
 
 
 def test_motaferaghe_weight_uses_the_desk_ayar():

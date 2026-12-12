@@ -73,6 +73,9 @@ def run_once(db: Session) -> dict:
         _lock.release()
 
 
+KIND_ORDER = ("abshode", "kartkhan", "motaferaghe")
+
+
 def market_key(side: str, quote: float, spread: float, kind: str = "abshode") -> int:
     """One number for a buy and a sell from the same board.
 
@@ -80,15 +83,22 @@ def market_key(side: str, quote: float, spread: float, kind: str = "abshode") ->
     ``spread`` is the board's raw buy minus raw sell. A sell is shifted
     up by that spread so it lines up with the buy from the same moment.
 
-    متفرقه is priced from the main-card buy, so its quote already is
-    that buy. It is not shifted again, or it would miss the buyer.
+    متفرقه and نقد کارتخوان are priced from the main-card buy, so their
+    quote already is that buy. They are not shifted again.
     """
     base = round(float(quote))
-    if kind == "motaferaghe":
+    if kind in ("motaferaghe", "kartkhan"):
         return base
     if side == "sell":
         return base + round(float(spread))
     return base
+
+
+def _kind_rank(kind: str | None) -> int:
+    try:
+        return KIND_ORDER.index(kind or "abshode")
+    except ValueError:
+        return 0
 
 
 def plan_tick(
@@ -97,20 +107,33 @@ def plan_tick(
     spread: float = 0.0,
     tehran_weight: float = 0.0,
     tehran_direction: str = "balanced",
+    remains: list[dict] | None = None,
 ) -> dict:
     """
     Decide which pending rows to accept.
 
-    A row is {id, side, weight, quote, price_status}. ``quote`` is the
-    raw مثقال locked at submit. A buy is submitted only together with a
-    sell whose price is the same after the commission and the board
-    spread are set aside, and the other way around. A different price
-    waits. Unknown quotes are held. Tehran overlap is not a reason to
-    submit a one-sided order.
+    A row is {id, side, weight, quote, price_status, kind}. Only the same
+    مظنه can pair. At that price the order is آبشده, then نقد کارتخوان,
+    then متفرقه. A remaining balance of that kind is used before an order
+    still in line. A remaining balance at a different price does not win
+    over an in-line order at this price. A lower kind is taken only when
+    the higher kinds do not cover the weight.
     """
     del tehran_weight, tehran_direction  # kept so older callers still run
     held = []
     groups: dict[int, dict[str, list]] = {}
+    remain_left: dict[tuple, float] = {}
+    for rem in remains or []:
+        if rem.get("quote") is None:
+            continue
+        side = rem.get("side")
+        if side not in ("buy", "sell"):
+            continue
+        kind = rem.get("kind") or "abshode"
+        key = market_key(side, rem["quote"], spread, kind)
+        slot = (key, side, kind)
+        remain_left[slot] = remain_left.get(slot, 0.0) + float(rem.get("weight") or 0)
+
     for row in rows:
         if row.get("price_status") == "unknown" or row.get("quote") is None:
             held.append(row)
@@ -118,22 +141,72 @@ def plan_tick(
         side = row.get("side")
         if side not in ("buy", "sell"):
             continue
-        key = market_key(side, row["quote"], spread, row.get("kind") or "abshode")
+        kind = row.get("kind") or "abshode"
+        key = market_key(side, row["quote"], spread, kind)
         groups.setdefault(key, {"buy": [], "sell": []})[side].append(row)
-    accept = []
+
+    accept: list[dict] = []
+    accepted_ids: set = set()
+    keys = set(groups) | {slot[0] for slot in remain_left}
+
+    def units(key: int, side: str) -> list[dict]:
+        built: list[dict] = []
+        pending = list(groups.get(key, {}).get(side, []))
+        for kind in KIND_ORDER:
+            weight = float(remain_left.get((key, side, kind), 0.0) or 0.0)
+            if weight > 1e-9:
+                built.append({"order": None, "left": weight})
+            for row in pending:
+                if (row.get("kind") or "abshode") == kind:
+                    built.append({"order": row, "left": float(row.get("weight") or 0)})
+        return built
+
+    for key in keys:
+        buy_units = units(key, "buy")
+        sell_units = units(key, "sell")
+        bi = 0
+        si = 0
+        while bi < len(buy_units) and si < len(sell_units):
+            buy = buy_units[bi]
+            sell = sell_units[si]
+            take = min(buy["left"], sell["left"])
+            if take <= 1e-9:
+                if buy["left"] <= 1e-9:
+                    bi += 1
+                if sell["left"] <= 1e-9:
+                    si += 1
+                continue
+            buy["left"] -= take
+            sell["left"] -= take
+            for unit in (buy, sell):
+                order = unit["order"]
+                if order is not None and order["id"] not in accepted_ids:
+                    accepted_ids.add(order["id"])
+                    accept.append(order)
+            if buy["left"] <= 1e-9:
+                bi += 1
+            if sell["left"] <= 1e-9:
+                si += 1
+        # Same kind and same مظنه still join, so the grams that do not cancel
+        # become that book's مانده. A lower kind is not pulled in this way.
+        touched = {
+            ((row.get("kind") or "abshode"), row.get("side"))
+            for row in accept
+            if market_key(row.get("side"), row.get("quote"), spread, row.get("kind") or "abshode") == key
+        }
+        for side in ("buy", "sell"):
+            for row in groups.get(key, {}).get(side, []):
+                kind = row.get("kind") or "abshode"
+                if (kind, side) in touched and row["id"] not in accepted_ids:
+                    accepted_ids.add(row["id"])
+                    accept.append(row)
+
     waiting = []
     for bucket in groups.values():
-        if bucket["buy"] and bucket["sell"]:
-            # متفرقه fills the buyer before an آبشده sell at the same مظنه.
-            sells = sorted(
-                bucket["sell"],
-                key=lambda row: 0 if row.get("kind") == "motaferaghe" else 1,
-            )
-            accept.extend(bucket["buy"])
-            accept.extend(sells)
-        else:
-            waiting.extend(bucket["buy"])
-            waiting.extend(bucket["sell"])
+        for side in ("buy", "sell"):
+            for row in bucket[side]:
+                if row["id"] not in accepted_ids:
+                    waiting.append(row)
     if accept:
         reason = None
     elif waiting:
@@ -142,6 +215,7 @@ def plan_tick(
         reason = "price_only"
     else:
         reason = "no_eligible"
+    accept.sort(key=lambda row: (_kind_rank(row.get("kind")), 0 if row.get("side") == "buy" else 1))
     return {
         "accept": accept,
         "held": held,
@@ -196,10 +270,10 @@ def build_message(
             f"{_fa_int(len(sell_rows))} فروش به جمع {_fa_g(sell_w)} گرم. "
             f"تهاتر داخلی {_fa_g(matched)} گرم."
         )
-        if any(r.get("kind") == "motaferaghe" for r in sell_rows):
+        if any(r.get("kind") not in (None, "abshode") for r in accepted):
             parts.append(
-                "اولویت فروش با متفرقه است. اگر خرید از وزن متفرقه بیشتر باشد، "
-                "فروش آبشده هم به خریدار می‌رسد و باقی فروش همپوشانی تهران است."
+                "اولویت با آبشده است، بعد نقد کارتخوان، و در آخر متفرقه. "
+                "فقط همان مظنه جفت می‌شود و مانده همان قیمت از سفارش در صف جلوتر است."
             )
         if from_tehran:
             parts.append("این وزن از مانده باز تهران کم شد.")
@@ -286,7 +360,7 @@ def _tick(db: Session) -> dict:
         briefs[order.id] = _brief(order, row)
 
     spread = _desk_spread(db, gold)
-    plan = plan_tick(rows, spread=spread)
+    plan = plan_tick(rows, spread=spread, remains=_open_remains(db))
     accepted_briefs = []
     errors = []
     for row in plan["accept"]:
@@ -360,10 +434,7 @@ def _tick(db: Session) -> dict:
 
 
 def _order_kind(order: Order) -> str:
-    item_id = getattr(order, "goldbridge_item_id", None)
-    if item_id and price_cards.is_motaferaghe_card(int(item_id)):
-        return "motaferaghe"
-    return "abshode"
+    return expert_desk.order_book(order)
 
 
 def _desk_weight(db: Session, order: Order) -> float:
@@ -377,16 +448,43 @@ def _desk_weight(db: Session, order: Order) -> float:
 
 
 def _desk_spread(db: Session, gold: list[Order]) -> int:
-    """Board gap from an آبشده card. متفرقه mirrors buy onto both sides, so its gap is 0."""
+    """Board gap from an آبشده card. متفرقه and کارتخوان are priced off the buy."""
     for order in gold:
-        if _order_kind(order) != "motaferaghe":
+        if _order_kind(order) == "abshode":
             return _board_spread(db, order)
     return 0
 
 
-def _book_open(db: Session) -> tuple[float, float, float, float]:
-    """Overlap uses accepted gold only. Pending rows, including مظنه holds, stay out until a person or the bot accepts them."""
+def _open_remains(db: Session) -> list[dict]:
+    """Accepted open grams, by book and side, at the locked raw مظنه."""
     accepted = [o for o in expert_desk._accepted_today_orders(db) if _is_gold(o)]
+    cache: dict[str, float] = {}
+    remains = []
+    for order in accepted:
+        hedged = expert_desk._order_hedged_weight(db, order.id, cache)
+        weight = max(0.0, _desk_weight(db, order) - hedged)
+        raw = order.mesghal17_raw_price_at_submit
+        if weight <= 1e-6 or raw is None:
+            continue
+        side = order.side.value if hasattr(order.side, "value") else order.side
+        remains.append(
+            {
+                "side": side,
+                "kind": _order_kind(order),
+                "weight": weight,
+                "quote": round(float(raw)),
+            }
+        )
+    return remains
+
+
+def _book_open(db: Session) -> tuple[float, float, float, float]:
+    """Overlap uses accepted آبشده only. The other two books have their own مانده."""
+    accepted = [
+        o
+        for o in expert_desk._accepted_today_orders(db)
+        if _is_gold(o) and _order_kind(o) == "abshode"
+    ]
     hedges = expert_desk._hedges_today(db)
     cache: dict[str, float] = {}
 
@@ -404,12 +502,16 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
     free_buy = sum(
         float(h.weight_gram18)
         for h in hedges
-        if h.side == ExpertHedgeSideEnum.buy_from_dealer and not h.related_order_id
+        if h.side == ExpertHedgeSideEnum.buy_from_dealer
+        and not h.related_order_id
+        and expert_desk.hedge_book(h) == "abshode"
     )
     free_sell = sum(
         float(h.weight_gram18)
         for h in hedges
-        if h.side == ExpertHedgeSideEnum.sell_to_dealer and not h.related_order_id
+        if h.side == ExpertHedgeSideEnum.sell_to_dealer
+        and not h.related_order_id
+        and expert_desk.hedge_book(h) == "abshode"
     )
     return (
         max(0.0, buy_open - free_buy),

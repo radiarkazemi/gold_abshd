@@ -127,6 +127,7 @@ async def add_hedge(
         price_mesghal17=payload.price_mesghal17,
         note=payload.note,
         created_by=admin.get("username"),
+        book=payload.book,
     )
 
 

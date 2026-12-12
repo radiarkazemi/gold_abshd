@@ -624,6 +624,8 @@ class ExpertHedge(Base):
     # Tahesab Factor_Code for the dealer sanad (خرید/فروش روی کارت آبشده‌فروش).
     tahesab_factor_code = Column(String, nullable=True)
     tahesab_sync_needed = Column(Boolean, default=False, nullable=False)
+    # Which مانده this cover belongs to: abshode, kartkhan, or motaferaghe.
+    book = Column(String, nullable=True)
 
     dealer = relationship("TehranDealer")
     order = relationship("Order")

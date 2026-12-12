@@ -341,6 +341,9 @@ def _patch_expert_hedges_table():
                 "tahesab_sync_needed BOOLEAN NOT NULL DEFAULT false"
             )
         )
+        conn.execute(
+            text("ALTER TABLE expert_hedges ADD COLUMN IF NOT EXISTS book VARCHAR")
+        )
         conn.commit()
 
 

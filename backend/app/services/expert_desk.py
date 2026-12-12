@@ -106,6 +106,38 @@ def update_dealer(
     return row
 
 
+BOOKS = (
+    ("abshode", "آبشده"),
+    ("kartkhan", "نقد کارتخوان"),
+    ("motaferaghe", "متفرقه"),
+)
+
+
+def order_book(order) -> str:
+    """Which مانده this order belongs to."""
+    from app.services import price_cards
+
+    if isinstance(order, dict):
+        item_id = order.get("goldbridge_item_id")
+    else:
+        item_id = getattr(order, "goldbridge_item_id", None)
+    if item_id and price_cards.is_motaferaghe_card(int(item_id)):
+        return "motaferaghe"
+    if item_id and price_cards.is_naghd_kartkhan_card(int(item_id)):
+        return "kartkhan"
+    return "abshode"
+
+
+def hedge_book(hedge) -> str:
+    order = getattr(hedge, "order", None)
+    if order is not None:
+        return order_book(order)
+    stored = getattr(hedge, "book", None)
+    if stored in ("abshode", "kartkhan", "motaferaghe"):
+        return stored
+    return "abshode"
+
+
 def _motaferaghe_ayar(db: Session) -> float:
     from app.services.motaferaghe_ayar import get_ayar
 
@@ -263,6 +295,7 @@ def _hedge_out(db: Session, h: ExpertHedge) -> dict:
         "created_at": h.created_at,
         "tahesab_factor_code": h.tahesab_factor_code,
         "tahesab_sync_needed": bool(h.tahesab_sync_needed),
+        "book": hedge_book(h),
     }
 
 
@@ -334,51 +367,81 @@ def get_desk(db: Session) -> dict:
     pending_buy_bucket = _side_bucket(pending_buy)
     pending_sell_bucket = _side_bucket(pending_sell)
 
-    # Tehran remainder moves only after a transaction is submitted.
-    desk_buy_bucket = _side_bucket(accepted_buy)
-    desk_sell_bucket = _side_bucket(accepted_sell)
-
     hedges = _visible_hedges(_hedges_today(db))
-    free_buy = sum(
+
+    def _book_snapshot(book_key: str, title: str) -> dict:
+        buys = [o for o in accepted if order_book(o) == book_key and o.get("side") == "buy"]
+        sells = [o for o in accepted if order_book(o) == book_key and o.get("side") == "sell"]
+        buy_bucket = _side_bucket(buys)
+        sell_bucket = _side_bucket(sells)
+        free_buy = sum(
+            float(h.weight_gram18)
+            for h in hedges
+            if hedge_book(h) == book_key
+            and h.side == ExpertHedgeSideEnum.buy_from_dealer
+            and not h.related_order_id
+        )
+        free_sell = sum(
+            float(h.weight_gram18)
+            for h in hedges
+            if hedge_book(h) == book_key
+            and h.side == ExpertHedgeSideEnum.sell_to_dealer
+            and not h.related_order_id
+        )
+        book_open_buy = max(0.0, buy_bucket["open_weight"] - free_buy)
+        book_open_sell = max(0.0, sell_bucket["open_weight"] - free_sell)
+        book_net = book_open_sell - book_open_buy
+        if abs(book_net) < 1e-6:
+            book_dir = "balanced"
+            book_net = 0.0
+        elif book_net > 0:
+            book_dir = "sell_to_tehran"
+        else:
+            book_dir = "buy_from_tehran"
+        cover = None
+        if book_dir == "sell_to_tehran":
+            cover = {
+                "book": book_key,
+                "side": "sell_to_dealer",
+                "weight_gram18": abs(book_net),
+                "net_direction": book_dir,
+            }
+        elif book_dir == "buy_from_tehran":
+            cover = {
+                "book": book_key,
+                "side": "buy_from_dealer",
+                "weight_gram18": abs(book_net),
+                "net_direction": book_dir,
+            }
+        return {
+            "key": book_key,
+            "title": title,
+            "net_weight": book_net,
+            "net_direction": book_dir,
+            "open_buy_weight": book_open_buy,
+            "open_sell_weight": book_open_sell,
+            "matched_weight": min(buy_bucket["weight"], sell_bucket["weight"]),
+            "suggested_cover": cover,
+        }
+
+    book_rows = [_book_snapshot(key, title) for key, title in BOOKS]
+    abshode_book = book_rows[0]
+    net = abshode_book["net_weight"]
+    direction = abshode_book["net_direction"]
+    open_buy = abshode_book["open_buy_weight"]
+    open_sell = abshode_book["open_sell_weight"]
+    matched = abshode_book["matched_weight"]
+    suggested_cover = abshode_book["suggested_cover"]
+    hedged_buy = sum(
         float(h.weight_gram18)
         for h in hedges
-        if h.side == ExpertHedgeSideEnum.buy_from_dealer and not h.related_order_id
+        if h.side == ExpertHedgeSideEnum.buy_from_dealer and hedge_book(h) == "abshode"
     )
-    free_sell = sum(
+    hedged_sell = sum(
         float(h.weight_gram18)
         for h in hedges
-        if h.side == ExpertHedgeSideEnum.sell_to_dealer and not h.related_order_id
+        if h.side == ExpertHedgeSideEnum.sell_to_dealer and hedge_book(h) == "abshode"
     )
-
-    open_buy = max(0.0, desk_buy_bucket["open_weight"] - free_buy)
-    open_sell = max(0.0, desk_sell_bucket["open_weight"] - free_sell)
-    net = open_sell - open_buy
-    if abs(net) < 1e-6:
-        direction = "balanced"
-        net = 0.0
-    elif net > 0:
-        direction = "sell_to_tehran"
-    else:
-        direction = "buy_from_tehran"
-
-    matched = min(desk_buy_bucket["weight"], desk_sell_bucket["weight"])
-
-    hedged_buy = sum(float(h.weight_gram18) for h in hedges if h.side == ExpertHedgeSideEnum.buy_from_dealer)
-    hedged_sell = sum(float(h.weight_gram18) for h in hedges if h.side == ExpertHedgeSideEnum.sell_to_dealer)
-
-    suggested_cover = None
-    if direction == "sell_to_tehran" and abs(net) > 1e-6:
-        suggested_cover = {
-            "side": "sell_to_dealer",
-            "weight_gram18": abs(net),
-            "net_direction": direction,
-        }
-    elif direction == "buy_from_tehran" and abs(net) > 1e-6:
-        suggested_cover = {
-            "side": "buy_from_dealer",
-            "weight_gram18": abs(net),
-            "net_direction": direction,
-        }
 
     uncovered_buy = [o for o in pending_buy if float(o.get("open_hedge_weight") or 0) > 1e-6]
     uncovered_sell = [o for o in pending_sell if float(o.get("open_hedge_weight") or 0) > 1e-6]
@@ -436,6 +499,7 @@ def get_desk(db: Session) -> dict:
             "open_sell_weight": open_sell,
             "matched_weight": matched,
             "suggested_cover": suggested_cover,
+            "books": book_rows,
             "uncovered_pending": {
                 "buy_weight": sum(float(o.get("open_hedge_weight") or 0) for o in uncovered_buy),
                 "sell_weight": sum(float(o.get("open_hedge_weight") or 0) for o in uncovered_sell),
@@ -465,6 +529,7 @@ def create_hedge(
     price_mesghal17: float | None,
     note: str | None,
     created_by: str | None,
+    book: str | None = None,
 ) -> dict:
     dealer = db.query(TehranDealer).filter(TehranDealer.id == dealer_id).first()
     if not dealer or not dealer.is_active:
@@ -519,6 +584,7 @@ def create_hedge(
         note=note or None,
         created_by=created_by,
         tahesab_sync_needed=True,
+        book=order_book(order) if order is not None else (book if book in ("abshode", "kartkhan", "motaferaghe") else "abshode"),
     )
     db.add(row)
     db.commit()
