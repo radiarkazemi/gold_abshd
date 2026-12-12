@@ -1368,7 +1368,7 @@ def get_enabled_cards_for_broadcast(db: Session | None = None) -> list[dict]:
         sell = item["sell"]
         if is_gold and is_motaferaghe_card(card.goldbridge_item_id):
             # Raw (pre-commission) گرم۱۸ uses the متفرقه divisor; commission
-            # is applied client/server as (price + commission) / 4.39.
+            # is applied client/server as (price / 4.39) + commission.
             gram18_buy = motaferaghe_to_gram18(buy)
             gram18_sell = motaferaghe_to_gram18(sell)
             pricing_mode = "motaferaghe_sell"

@@ -47,8 +47,9 @@ from app.models_db import (
 )
 from app.config import settings
 from app.gold_conversion import (
+    MOTAFEREGHE_TO_GRAM18,
     mesghal17_to_gram18,
-    motaferaghe_to_gram18,
+    motaferaghe_customer_gram,
     motaferaghe_weight_to_ayar750,
 )
 from app.schemas.order import OrderOut
@@ -72,18 +73,17 @@ def _price_gold_order(
 ) -> tuple[float, float, float]:
     """Return (mesghal17_raw, mesghal17_final, price_at_submit_gram18_or_coin).
 
-    متفرقه بفروشید: base = id:1 buy, final_mesghal = base + commission,
-    gram18 = final_mesghal / 4.39.
+    متفرقه بفروشید: gram = main-card buy / 4.39, then add commission.
+    The stored مثقال is that gram price × 4.39.
 
     نقد کارتخوان بخرید: base = id:1 buy, final = (base + commission) + 100_000.
     """
     if price_cards.is_motaferaghe_card(goldbridge_item_id):
-        # Always price from the mirrored BUY quote (sell side of this card).
+        # Main card buy, then ÷ 4.39, then the commission on top.
         raw = float(raw_item["buy"])
-        commission = commission_amount(raw, commission_type, commission_value)
-        # Special: commission is ADDED even for بفروشید.
-        final_mesghal = raw + commission
-        return raw, final_mesghal, motaferaghe_to_gram18(final_mesghal)
+        _gram, final_gram = motaferaghe_customer_gram(raw, commission_type, commission_value)
+        final_mesghal = final_gram * MOTAFEREGHE_TO_GRAM18
+        return raw, final_mesghal, final_gram
 
     if price_cards.is_naghd_kartkhan_card(goldbridge_item_id):
         raw = float(raw_item["buy"])

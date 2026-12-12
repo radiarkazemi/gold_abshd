@@ -115,7 +115,7 @@ function previewRoleCommission(card) {
 /**
  * Customer-facing quote the admin should see on the card face.
  * - Normal: source buy/sell with preview-role commission (+buy / −sell)
- * - متفرقه: (base + commission) / 4.39 as گرم۱۸ (sell-only)
+ * - متفرقه: (base / 4.39) + commission as گرم۱۸ (sell-only)
  * - نقد کارتخوان: base + commission + 100٬۰۰۰ as مثقال۱۷ (buy-only)
  * Raw card.buy/card.sell stay the mirrored mesghal base for editors/API.
  */
@@ -150,7 +150,7 @@ function adminDisplayQuotes(card) {
       sell: gram18,
       buyLabel: null,
       sellLabel: "فروش مشتری · گرم ۱۸",
-      unitNote: "پایه روزانه ÷ ۴٫۳۹",
+      unitNote: "پایه روزانه ÷ ۴٫۳۹، سپس کارمزد",
       roleName,
       single: true,
     };
@@ -269,7 +269,7 @@ function statusBadge(card) {
 function cardSubtitle(card) {
   const id = Number(card.goldbridge_item_id);
   if (id === SPECIAL_MOTAFEREGHE_ID) {
-    return "طلا · گرم ۱۸  /  (پایه روزانه + کارمزد) ÷ ۴٫۳۹";
+    return "طلا · گرم ۱۸  /  (پایه روزانه ÷ ۴٫۳۹) + کارمزد";
   }
   if (id === SPECIAL_NAGHD_KARTKHAN_ID) {
     return "طلا · مثقال ۱۷  /  پایه روزانه + کارمزد + ۱۰۰٬۰۰۰";
@@ -596,7 +596,7 @@ function RoleCommissionEditor({ card, busy, onSave, onRefreshGroups }) {
       {isSpecialMirror ? (
         <p className="price-desk__editor-note">
           {card.goldbridge_item_id === SPECIAL_MOTAFEREGHE_ID
-            ? `متفرقه: کارمزد ثابت/درصدی به قیمت پایه id:${card.price_source_item_id || SOURCE_MIRROR_ITEM_ID} اضافه می‌شود، سپس گرم ۱۸ با ÷ ۴٫۳۹ محاسبه می‌گردد.`
+            ? `متفرقه: بخریدِ کارت اصلی id:${card.price_source_item_id || SOURCE_MIRROR_ITEM_ID} ÷ ۴٫۳۹، سپس کارمزد ثابت یا درصدی روی همان گرم اضافه می‌شود.`
             : `نقد کارتخوان: کارمزد دسته‌بندی به بخریدِ id:${card.price_source_item_id || SOURCE_MIRROR_ITEM_ID} اضافه می‌شود، سپس ثابت ۱۰۰٬۰۰۰ تومان روی قیمت نهایی اعمال می‌شود.`}
         </p>
       ) : splitCommission ? (
@@ -1754,7 +1754,7 @@ export default function AdminPricesTab() {
                   ) : (
                     <div className="price-desk__hint">
                       {drawerCard.goldbridge_item_id === SPECIAL_MOTAFEREGHE_ID
-                        ? `متفرقه: قیمت پایه = بخریدِ کارت روزانه id:${drawerCard.price_source_item_id || SOURCE_MIRROR_ITEM_ID} (زنده یا دستی) — گرم ۱۸ = (پایه + کارمزد) ÷ ۴٫۳۹ برای بفروشید.`
+                        ? `متفرقه: قیمت پایه = بخریدِ کارت اصلی id:${drawerCard.price_source_item_id || SOURCE_MIRROR_ITEM_ID} — گرم ۱۸ = (پایه ÷ ۴٫۳۹) + کارمزد.`
                         : drawerCard.goldbridge_item_id === SPECIAL_NAGHD_KARTKHAN_ID
                           ? `نقد کارتخوان: قیمت نهایی = (بخریدِ کارت روزانه id:${drawerCard.price_source_item_id || SOURCE_MIRROR_ITEM_ID} زنده یا دستی + کارمزد دسته‌بندی) + ۱۰۰٬۰۰۰ تومان.`
                           : `قیمت این کارت همیشه از آیتم id:${drawerCard.price_source_item_id || SOURCE_MIRROR_ITEM_ID} (زنده یا دستی) گرفته می‌شود.`}
