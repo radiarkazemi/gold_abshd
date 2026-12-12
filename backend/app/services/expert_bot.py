@@ -137,13 +137,13 @@ def plan_tick(
     """
     Decide which pending rows to accept.
 
-    A row is {id, side, weight, quote, price_status, kind}. The same مظنه
-    pairs first. At that price the order is آبشده, then نقد کارتخوان, then
-    متفرقه, and a remaining balance before an order still in line. A
-    different price never jumps ahead of that. After the exact price is
-    used, a buy may be lower and a sell higher by the saved اختلاف for
-    that pair. That second band uses the same kind order and the same
-    remain-before-line order, including weight already in each مانده.
+    A row is {id, side, weight, quote, price_status, kind}. آبشده is
+    taken before نقد کارتخوان, and نقد کارتخوان before متفرقه, for the
+    exact مظنه and for a price inside the saved اختلاف at the same time.
+    An exact متفرقه does not jump ahead of an آبشده pair inside that
+    اختلاف. Inside one kind the exact مظنه still beats a different price,
+    and a remaining balance beats an order still in line. A buy may sit
+    below the sell, or the sell below the buy, by at most that اختلاف.
     """
     del tehran_weight, tehran_direction  # kept so older callers still run
     held = []
@@ -187,6 +187,15 @@ def plan_tick(
     covers: list[dict] = []
     keys = set(groups) | {unit["key"] for unit in remain_units}
     gaps = gaps or {}
+    seq = 0
+
+    def next_seq() -> int:
+        nonlocal seq
+        seq += 1
+        return seq
+
+    for unit in remain_units:
+        unit["seq"] = next_seq()
 
     def _closest_pair(buys: list[dict], sells: list[dict]):
         best = None
@@ -256,6 +265,7 @@ def plan_tick(
                             "kind": kind,
                             "side": side,
                             "remain": False,
+                            "seq": next_seq(),
                         }
                     )
         return built
@@ -264,36 +274,9 @@ def plan_tick(
         key: {"buy": units(key, "buy"), "sell": units(key, "sell")} for key in keys
     }
 
-    for key in keys:
-        buy_units = side_units[key]["buy"]
-        sell_units = side_units[key]["sell"]
-        bi = 0
-        si = 0
-        while bi < len(buy_units) and si < len(sell_units):
-            buy = buy_units[bi]
-            sell = sell_units[si]
-            take = min(buy["left"], sell["left"])
-            if take <= 1e-9:
-                if buy["left"] <= 1e-9:
-                    bi += 1
-                if sell["left"] <= 1e-9:
-                    si += 1
-                continue
-            buy["left"] -= take
-            sell["left"] -= take
-            note_cover(buy, sell, take)
-            for unit in (buy, sell):
-                order = unit["order"]
-                if order is not None and not unit.get("remain") and order["id"] not in accepted_ids:
-                    accepted_ids.add(order["id"])
-                    accept.append(order)
-            if buy["left"] <= 1e-9:
-                bi += 1
-            if sell["left"] <= 1e-9:
-                si += 1
-
-    # Same priority again, for a price inside the saved اختلاف.
-    # A closer قیمت does not jump a higher kind or a remaining balance.
+    # Exact مظنه and the saved اختلاف are one list. Kind comes first, so
+    # an آبشده sell inside the اختلاف is used before an exact متفرقه.
+    # Inside one kind the exact price still wins, then a nearer price.
     open_buys = [unit for bucket in side_units.values() for unit in bucket["buy"]]
     open_sells = [unit for bucket in side_units.values() for unit in bucket["sell"]]
     while True:
@@ -305,14 +288,18 @@ def plan_tick(
                 if buy["left"] <= 1e-9:
                     continue
                 gap = sell["key"] - buy["key"]
-                if gap <= 0 or gap > _pair_allowance(buy["kind"], sell["kind"], gaps):
+                allowance = _pair_allowance(buy["kind"], sell["kind"], gaps)
+                if abs(gap) > allowance:
                     continue
                 rank = (
                     _kind_rank(buy["kind"]),
                     _kind_rank(sell["kind"]),
+                    0 if gap == 0 else 1,
                     0 if buy.get("remain") else 1,
                     0 if sell.get("remain") else 1,
-                    gap,
+                    abs(gap),
+                    buy.get("seq", 0),
+                    sell.get("seq", 0),
                 )
                 if best is None or rank < best[0]:
                     best = (rank, buy, sell)
@@ -404,7 +391,8 @@ def build_message(
         if any(r.get("kind") not in (None, "abshode") for r in accepted):
             parts.append(
                 "اولویت با آبشده است، بعد نقد کارتخوان، و در آخر متفرقه. "
-                "فقط همان مظنه جفت می‌شود و مانده همان قیمت از سفارش در صف جلوتر است."
+                "اختلاف ذخیره‌شده هم‌زمان با همان مظنه سنجیده می‌شود و متفرقه همان قیمت "
+                "از آبشده داخل اختلاف جلو نمی‌زند."
             )
         if from_tehran:
             parts.append("این وزن از مانده باز تهران کم شد.")

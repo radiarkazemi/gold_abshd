@@ -242,6 +242,39 @@ def test_motaferaghe_sell_uses_its_own_gap():
     assert {r["id"] for r in plan["accept"]} == {"buyer", "scrap"}
 
 
+def test_abshode_inside_the_gap_is_used_before_exact_motaferaghe():
+    """10g buy takes the 5g آبشده first, then 5g of the exact متفرقه."""
+    gaps = {
+        "abshode_abshode": 100_000,
+        "abshode_motaferaghe": 500_000,
+        "abshode_kartkhan": 20_000,
+    }
+    rows = [
+        _row("scrap", "sell", 19.733, quote=110_720_000, kind="motaferaghe"),
+        _row("melt", "sell", 5, quote=110_580_000),
+        _row("buyer", "buy", 10, quote=110_720_000),
+    ]
+    for spread in (120_000, 160_000):
+        plan = expert_bot.plan_tick(rows, spread=spread, gaps=gaps)
+        assert {r["id"] for r in plan["accept"]} == {"buyer", "melt", "scrap"}
+        taken = [c for c in plan["covers"] if c["sell_id"] == "scrap"]
+        assert len(taken) == 1
+        assert abs(taken[0]["weight"] - 5) < 1e-9
+
+    outside = expert_bot.plan_tick(
+        [
+            _row("scrap", "sell", 19.733, quote=110_720_000, kind="motaferaghe"),
+            _row("melt", "sell", 5, quote=110_400_000),
+            _row("buyer", "buy", 10, quote=110_720_000),
+        ],
+        spread=120_000,
+        gaps=gaps,
+    )
+    assert {r["id"] for r in outside["accept"]} == {"buyer", "scrap"}
+    assert [r["id"] for r in outside["waiting"]] == ["melt"]
+    assert abs(outside["covers"][0]["weight"] - 10) < 1e-9
+
+
 def test_leftover_after_abshode_surplus_comes_from_motaferaghe():
     """A 5g buy against 1g of free آبشده takes the other 4g from متفرقه."""
     plan = expert_bot.plan_tick(
