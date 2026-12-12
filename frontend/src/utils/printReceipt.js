@@ -299,22 +299,26 @@ export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gra
 </html>`;
 }
 
-function amountCell(value, digits) {
+function amountCell(value, digits, unit) {
   const n = Number(value) || 0;
   const eps = digits > 0 ? 1e-6 : 0.5;
   if (Math.abs(n) < eps) return "";
-  if (digits > 0) return fa(Math.abs(n), { maximumFractionDigits: digits });
-  return fa(Math.round(Math.abs(n)));
-}
-
-function balanceCell(value, digits) {
-  const n = Number(value) || 0;
-  const eps = digits > 0 ? 1e-6 : 0.5;
-  if (Math.abs(n) < eps) return fa(0);
   const text = digits > 0
     ? fa(Math.abs(n), { maximumFractionDigits: digits })
     : fa(Math.round(Math.abs(n)));
-  return n < 0 ? `−${text}` : text;
+  return unit ? `${unit} ${text}` : text;
+}
+
+function balanceCell(value, digits, unit) {
+  const n = Number(value) || 0;
+  const eps = digits > 0 ? 1e-6 : 0.5;
+  const text = Math.abs(n) < eps
+    ? fa(0)
+    : (digits > 0
+      ? fa(Math.abs(n), { maximumFractionDigits: digits })
+      : fa(Math.round(Math.abs(n))));
+  const signed = n < 0 ? `−${text}` : text;
+  return unit ? `${unit} ${signed}` : signed;
 }
 
 function docWhen(doc) {
@@ -413,12 +417,12 @@ export function buildOrdersReceiptHtml(
         <td class="explain">${sharhText(doc)}</td>
         <td>${doc.noKar || ""}</td>
         <td class="num">${fee != null && Number(fee) !== 0 ? fa(Math.round(Number(fee))) : ""}</td>
-        <td class="num">${amountCell(signed < 0 ? signed : 0, 3)}</td>
-        <td class="num">${amountCell(signed > 0 ? signed : 0, 3)}</td>
-        <td class="num bal">${balanceCell(doc.goldBalance, 3)}</td>
-        <td class="num">${amountCell(money < 0 ? money : 0, 0)}</td>
-        <td class="num">${amountCell(money > 0 ? money : 0, 0)}</td>
-        <td class="num bal">${balanceCell(doc.cashBalance, 0)}</td>
+        <td class="num">${amountCell(signed < 0 ? signed : 0, 3, "گرم")}</td>
+        <td class="num">${amountCell(signed > 0 ? signed : 0, 3, "گرم")}</td>
+        <td class="num bal">${balanceCell(doc.goldBalance, 3, "گرم")}</td>
+        <td class="num">${amountCell(money < 0 ? money : 0, 0, "تومان")}</td>
+        <td class="num">${amountCell(money > 0 ? money : 0, 0, "تومان")}</td>
+        <td class="num bal">${balanceCell(doc.cashBalance, 0, "تومان")}</td>
       </tr>`;
     })
     .join("");
@@ -515,8 +519,8 @@ export function buildOrdersReceiptHtml(
     </table>
   </div>
   <p class="summary">
-    مانده نهایی طلا: ${formatBedBes(goldBalance, { digits: 3 })}<br />
-    مانده نهایی نقد: ${formatBedBes(cashBalance, { digits: 0 })}<br />
+    مانده نهایی طلا: گرم ${formatBedBes(goldBalance, { digits: 3 })}<br />
+    مانده نهایی نقد: تومان ${formatBedBes(cashBalance, { digits: 0 })}<br />
     تعداد اسناد: ${fa(sourceDocs.length)}
   </p>
   <p class="footer">این گزارش در تاریخ ${formatDate(new Date().toISOString())} صادر شده است.</p>

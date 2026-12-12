@@ -503,6 +503,27 @@ export async function decideOrder(orderId, status) {
   return res.json();
 }
 
+export async function fetchExpertBotEnabled() {
+  const res = await fetch(`${API_BASE}/api/admin/orders/bot-status`, {
+    headers: { ...adminAuthHeaders() },
+  });
+  if (!res.ok) return false;
+  const data = await res.json().catch(() => ({}));
+  return Boolean(data.enabled);
+}
+
+export async function allowOrderForBot(orderId) {
+  const res = await fetch(`${API_BASE}/api/admin/orders/${orderId}/bot-include`, {
+    method: "POST",
+    headers: { ...adminAuthHeaders() },
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "تایید برای ربات ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function setExpertBotEnabled(enabled) {
   const res = await fetch(`${API_BASE}/api/admin/expert/bot`, {
     method: "POST",

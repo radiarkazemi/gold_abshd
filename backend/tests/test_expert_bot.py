@@ -109,6 +109,14 @@ def test_moved_live_quote_is_changed_status():
     assert live == 100_000_500
 
 
+def test_bot_include_lets_a_moved_quote_into_the_net():
+    order = SimpleNamespace(mesghal17_raw_price_at_submit=100_000_000, bot_include=True)
+    with patch.object(expert_bot, "_live_raw_price", return_value=101_000_000):
+        status, live = expert_bot._price_status(None, order)
+    assert status == "ok"
+    assert live == 101_000_000
+
+
 def test_same_live_quote_is_ok():
     order = SimpleNamespace(mesghal17_raw_price_at_submit=100_000_000.4)
     with patch.object(expert_bot, "_live_raw_price", return_value=100_000_000.2):

@@ -619,6 +619,7 @@ def resubmit_order_at_new_price(db: Session, order_id: str, user: User) -> Order
     order.mesghal17_raw_price_at_submit = mesghal17_raw_price
     order.status = OrderStatusEnum.pending
     order.reject_reason = None
+    order.bot_include = False
     order.retry_count = (order.retry_count or 0) + (1 if pending_expired else 0)
     if rejected_for_price:
         order.retry_count = 0
