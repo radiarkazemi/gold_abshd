@@ -47,8 +47,9 @@ AGENT_ONLINE_GAP_SECONDS = 30 * 60
 ASNAD_STALE_SECONDS = 15 * 60
 # Softer age when the customer opens the report (shop may add docs in Tahesab).
 ASNAD_VIEW_STALE_SECONDS = 2 * 60
-# A جزئیات حساب list fetched this soon after accept can predate the سند.
-ASNAD_REMOVE_LAG = timedelta(seconds=90)
+# A list already in flight when the سند is saved can omit it. Only that
+# race waits. A pull started after the سند existed drops a missing row at once.
+ASNAD_REMOVE_LAG = timedelta(seconds=8)
 # Cancel bridge asnad jobs stuck pending/claimed so the UI cannot hang forever.
 ASNAD_JOB_STALE_SECONDS = 3 * 60
 MANDE_STALE_SECONDS = 5 * 60
@@ -437,7 +438,7 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def apply_asnad_payload(db: Session, user, payload: Any) -> int:
+def apply_asnad_payload(db: Session, user, payload: Any, *, requested_at: datetime | None = None) -> int:
     """Replace the cached جزئیات حساب with this DoListAsnad result.
 
     The cache is the customer report. A سند removed in Tahesab is absent
@@ -453,7 +454,9 @@ def apply_asnad_payload(db: Session, user, payload: Any) -> int:
     rows = parse_asnad_rows(payload)
     user.tahesab_asnad_json = json.dumps(rows, ensure_ascii=False)
     user.tahesab_asnad_at = datetime.utcnow()
-    mark_orders_missing_from_asnad(db, user, rows, asnad_at=user.tahesab_asnad_at)
+    mark_orders_missing_from_asnad(
+        db, user, rows, asnad_at=user.tahesab_asnad_at, requested_at=requested_at
+    )
     db.add(user)
     if rows:
         last = rows[-1]
@@ -508,12 +511,19 @@ def order_present_in_asnad(order, rows: list[dict[str, Any]]) -> bool:
     return any(c in keys or c.upper() in keys for c in candidates)
 
 
-def mark_orders_missing_from_asnad(db: Session, user, rows: list[dict[str, Any]], *, asnad_at: datetime | None) -> int:
+def mark_orders_missing_from_asnad(
+    db: Session,
+    user,
+    rows: list[dict[str, Any]],
+    *,
+    asnad_at: datetime | None,
+    requested_at: datetime | None = None,
+) -> int:
     """Hide accepted app orders whose سند is gone from this customer's جزئیات حساب.
 
-    The list must be newer than the accept by ASNAD_REMOVE_LAG so a pull that
-    raced the new سند does not drop a live order. The local balance row from
-    accept is reversed once.
+    A pull that started after the سند was saved drops a missing row immediately.
+    A pull that was already running can omit a brand-new سند, so that one waits
+    ASNAD_REMOVE_LAG. The local balance row from accept is reversed once.
     """
     from app.models_db import BalanceTransaction, Order, OrderStatusEnum, TransactionReasonEnum
 
@@ -541,7 +551,10 @@ def mark_orders_missing_from_asnad(db: Session, user, rows: list[dict[str, Any]]
     now = datetime.utcnow()
     for order in orders:
         updated = getattr(order, "updated_at", None)
-        if updated is None or asnad_at < updated + ASNAD_REMOVE_LAG:
+        if updated is None:
+            continue
+        started_after_sanad = requested_at is not None and requested_at > updated
+        if not started_after_sanad and asnad_at < updated + ASNAD_REMOVE_LAG:
             continue
         if order_present_in_asnad(order, rows):
             continue
@@ -2701,7 +2714,12 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
         if job.ref_id:
             user = db.query(User).filter(User.id == job.ref_id).first()
             if user:
-                apply_asnad_payload(db, user, result or {})
+                apply_asnad_payload(
+                    db,
+                    user,
+                    result or {},
+                    requested_at=getattr(job, "created_at", None),
+                )
         return
 
     if job.ref_type == ABSHODE_SELLERS_REF:

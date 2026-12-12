@@ -1504,6 +1504,29 @@ def test_mark_orders_missing_from_asnad_drops_a_deleted_app_order():
     )
     assert fresh.tahesab_removed_at is None
 
+    # A pull started after the سند was saved drops it without the 90s wait.
+    quick = SimpleNamespace(
+        id="abcd1234-0000-0000-0000-000000000003",
+        user_id="u1",
+        status=OrderStatusEnum.accepted,
+        tahesab_factor_code="GAQUICK",
+        tahesab_sync_needed=False,
+        tahesab_removed_at=None,
+        updated_at=datetime(2026, 12, 12, 12, 0, 0),
+    )
+    db3 = _DB([quick], [original])
+    assert (
+        tahesab.mark_orders_missing_from_asnad(
+            db3,
+            user,
+            [{"id": "1", "factor_code": "OTHER"}],
+            asnad_at=datetime(2026, 12, 12, 12, 0, 3),
+            requested_at=datetime(2026, 12, 12, 12, 0, 2),
+        )
+        == 1
+    )
+    assert quick.tahesab_removed_at is not None
+
     assert tahesab.order_present_in_asnad(order, [{"id": "1", "factor_code": "GAKEEP"}])
 
 

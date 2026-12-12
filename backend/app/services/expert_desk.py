@@ -189,10 +189,10 @@ def _sync_orders_removed_in_tahesab(db: Session, user_ids: list[str]) -> None:
         )
     now = datetime.utcnow()
     queued = 0
-    if _last_removed_asnad_pull is None or (now - _last_removed_asnad_pull).total_seconds() >= 90:
+    if _last_removed_asnad_pull is None or (now - _last_removed_asnad_pull).total_seconds() >= 8:
         _last_removed_asnad_pull = now
         for user in users:
-            if tahesab.request_asnad_refresh(db, user, force=False, max_age=60):
+            if tahesab.request_asnad_refresh(db, user, force=False, max_age=8):
                 queued += 1
     if changed or queued:
         db.commit()
