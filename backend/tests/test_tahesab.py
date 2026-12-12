@@ -1,4 +1,5 @@
 """Unit tests for Tahesab client (mocked httpx — no live Windows API)."""
+import json
 from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -1393,6 +1394,39 @@ def test_parse_asnad_rows_abshode_lab_and_ang():
     assert out["ang"] == "07530"
     assert out["is_abshode"] is True
     assert rows[1]["ang"] == "3424"
+
+
+def test_apply_asnad_payload_drops_a_sanad_removed_in_tahesab():
+    user = SimpleNamespace(
+        user_code="1002",
+        tahesab_asnad_json='[{"id":"99","doc_type":"خرید طلا"}]',
+        tahesab_asnad_at=None,
+        tahesab_gold_balance=None,
+        tahesab_cash_balance=None,
+        tahesab_balance_at=None,
+        tahesab_moshtari_id=1002,
+    )
+    db = MagicMock()
+    payload = {
+        "17": {
+            "ID": 17,
+            "Factor_Code": "ga1",
+            "NO": "فروش طلا",
+            "Vazn": 2,
+            "TahesabVazni": 2,
+            "TahesabMali": 0,
+        }
+    }
+    assert tahesab.apply_asnad_payload(db, user, payload) == 1
+    rows = json.loads(user.tahesab_asnad_json)
+    assert [row["id"] for row in rows] == ["17"]
+
+    kept = user.tahesab_asnad_json
+    assert tahesab.apply_asnad_payload(db, user, {"ERROR": "bridge down"}) == 0
+    assert user.tahesab_asnad_json == kept
+
+    assert tahesab.apply_asnad_payload(db, user, {}) == 0
+    assert json.loads(user.tahesab_asnad_json) == []
 
 
 def test_parse_asnad_rows_unwraps_list_envelope():

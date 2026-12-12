@@ -235,12 +235,13 @@ async def my_ledger(
     """Customer PDF source: cached Tahesab اسناد; optional soft DoListAsnad pull."""
     queued = False
     if refresh:
-        # Soft view refresh (2m) — post-sanad still force=True so trades stay current.
+        # Always pull on a report view. A fresh cache can still contain a
+        # سند the shop just deleted in جزئیات حساب; the next list replaces it.
         queued = tahesab.request_asnad_refresh(
             db,
             current_user,
             force=False,
-            max_age=tahesab.ASNAD_VIEW_STALE_SECONDS,
+            max_age=0,
         )
         if queued:
             db.commit()
