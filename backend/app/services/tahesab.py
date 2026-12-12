@@ -392,12 +392,21 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
         mazaneh_val = (
             _unscale_amount(_to_float(mazaneh_raw)) if mazaneh_raw is not None else None
         )
+        fi_raw = _nullish(raw.get("Fi") or raw.get("FI"))
+        fi_val = _unscale_amount(_to_float(fi_raw)) if fi_raw is not None else None
+        no_kar = _nullish(raw.get("No_Kar") or raw.get("Name_Kar"))
+        tarikh = _nullish(raw.get("Tarikh"))
+        sh_factor = _nullish(raw.get("Sh_Factor") or raw.get("Sh_factor"))
         rows.append(
             {
                 "id": str(raw.get("ID") or key),
                 "factor_code": str(factor),
                 "created_at": created.isoformat() + "Z" if created else None,
                 "zaman_sabt": str(zaman) if zaman else None,
+                "tarikh": str(tarikh) if tarikh else "",
+                "sh_factor": str(sh_factor) if sh_factor else "",
+                "no_kar": str(no_kar) if no_kar else "",
+                "fi": fi_val,
                 "doc_type": str(no),
                 "explanation": explanation,
                 "weight": weight,
@@ -411,7 +420,6 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
                 "gold_balance": gold_bal,
                 "cash_balance": cash_bal,
                 "user": _nullish(raw.get("User")),
-                "sh_factor": raw.get("Sh_Factor"),
             }
         )
 

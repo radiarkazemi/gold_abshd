@@ -25,6 +25,28 @@ from app.services import tahesab
 
 router = APIRouter(tags=["orders"])
 
+_LEDGER_TEXT = (
+    "id",
+    "factor_code",
+    "doc_type",
+    "explanation",
+    "zaman_sabt",
+    "tarikh",
+    "sh_factor",
+    "no_kar",
+    "lab_name",
+    "ang",
+)
+
+
+def _ledger_doc(row: dict) -> LedgerDocOut:
+    """Keep شماره سند / نام کار / فی from cached DoListAsnad rows."""
+    data = {key: value for key, value in dict(row).items() if key in LedgerDocOut.model_fields}
+    for key in _LEDGER_TEXT:
+        if data.get(key) is not None and not isinstance(data[key], str):
+            data[key] = str(data[key])
+    return LedgerDocOut(**data)
+
 
 @router.post("/api/orders", response_model=OrderOut)
 async def submit_order(
@@ -228,7 +250,7 @@ async def my_ledger(
     payload = tahesab.user_ledger_payload(db, current_user)
     payload["pending_refresh"] = bool(queued)
     return LedgerOut(
-        docs=[LedgerDocOut(**d) for d in payload["docs"]],
+        docs=[_ledger_doc(d) for d in payload["docs"]],
         gold_balance=payload["gold_balance"],
         cash_balance=payload["cash_balance"],
         updated_at=payload["updated_at"],

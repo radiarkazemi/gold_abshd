@@ -23,35 +23,7 @@ function formatDate(iso) {
   return formatTehranDateTime(iso, { second: "2-digit", hour12: false });
 }
 
-function ledgerCellWeight(doc) {
-  if (!doc.hasMetalDetail || !doc.weight) return "—";
-  return fa(doc.weight, { maximumFractionDigits: 3 });
-}
-
-function ledgerCellTabdil750(doc) {
-  if (!doc.hasMetalDetail) return "—";
-  const v = Math.abs(Number(doc.tabdilVazn750) || 0);
-  if (!v) return "—";
-  return fa(v, { maximumFractionDigits: 3 });
-}
-
-function ledgerCellAyar(doc) {
-  if (!doc.hasMetalDetail || doc.ayar == null) return "—";
-  const n = Number(doc.ayar);
-  return Number.isInteger(n) ? fa(n) : fa(n, { maximumFractionDigits: 1 });
-}
-
-function ledgerCellLab(doc) {
-  if (!doc.hasMetalDetail || !doc.labName) return "—";
-  return doc.labName;
-}
-
-function ledgerCellAng(doc) {
-  if (!doc.hasMetalDetail || !doc.ang) return "—";
-  return doc.ang;
-}
-
-/** Signed گرم: positive is ورود to the customer, negative is خروج. */
+/** Signed گرم: positive is بستانکار (ورود), negative is بدهکار (خروج). */
 function signedGoldGrams(doc) {
   const tabdil = Number(doc.tabdilVazn750);
   if (Number.isFinite(tabdil) && Math.abs(tabdil) > 1e-9) return tabdil;
@@ -61,16 +33,6 @@ function signedGoldGrams(doc) {
   if (/خروج|خريد|خرید/.test(kind)) return -Math.abs(weight);
   if (/ورود|فروش/.test(kind)) return Math.abs(weight);
   return weight;
-}
-
-function formatGram(value) {
-  return fa(Math.abs(value), { maximumFractionDigits: 3 });
-}
-
-function cashMoveLabel(doc) {
-  const money = Number(doc.money) || 0;
-  if (Math.abs(money) < 0.5) return "—";
-  return formatBedBes(money, { digits: 0 });
 }
 
 function formatStamp(iso) {
@@ -155,37 +117,79 @@ function unitPriceForPrint(order, priceLabelMode = "mesghal_and_gram18") {
   };
 }
 
-function printHtml(html) {
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0;opacity:0;pointer-events:none;";
-  document.body.appendChild(iframe);
+function printToolbarHtml() {
+  return `<div class="print-toolbar">
+    <button type="button" onclick="window.print()">ذخیره PDF</button>
+    <button type="button" class="ghost" onclick="(function(){try{var f=parent.document.getElementById('ledger-print-frame');if(f)f.remove();else window.close();}catch(e){window.close();}})()">بستن</button>
+  </div>`;
+}
 
+function printToolbarCss() {
+  return `
+  .print-toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 5;
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+    padding: 10px;
+    background: #1b2740;
+  }
+  .print-toolbar button {
+    font-family: inherit;
+    font-weight: 700;
+    font-size: 14px;
+    border: 0;
+    border-radius: 8px;
+    padding: 10px 18px;
+    background: #e6c36a;
+    color: #1a1508;
+    cursor: pointer;
+  }
+  .print-toolbar button.ghost {
+    background: transparent;
+    color: #fff;
+    border: 1px solid rgba(255,255,255,0.45);
+  }
+  @media print {
+    .print-toolbar { display: none !important; }
+  }
+  `;
+}
+
+function printHtml(html) {
+  document.getElementById("ledger-print-frame")?.remove();
+  const iframe = document.createElement("iframe");
+  iframe.id = "ledger-print-frame";
+  iframe.setAttribute("title", "گزارش ته حساب");
+  iframe.style.cssText = "position:fixed;inset:0;width:100%;height:100%;z-index:4000;border:0;background:#fff;";
+  document.body.appendChild(iframe);
   const doc = iframe.contentDocument || iframe.contentWindow.document;
   doc.open();
   doc.write(html);
   doc.close();
-
-  const cleanup = () => {
-    try {
-      iframe.remove();
-    } catch {
-      /* ignore */
-    }
-  };
-
   const win = iframe.contentWindow;
+  const desktop = window.matchMedia("(min-width: 900px)").matches;
+  if (!desktop) return;
   const runPrint = () => {
     try {
       win.focus();
       win.print();
-    } finally {
-      win.addEventListener("afterprint", cleanup, { once: true });
-      setTimeout(cleanup, 60_000);
+    } catch {
+      /* the in-page ذخیره PDF button remains */
     }
   };
-
-  setTimeout(runPrint, 350);
+  const start = () => {
+    const fonts = win.document.fonts;
+    if (fonts?.ready) {
+      Promise.race([fonts.ready, new Promise((resolve) => setTimeout(resolve, 1200))]).then(() => setTimeout(runPrint, 40));
+    } else {
+      setTimeout(runPrint, 400);
+    }
+  };
+  if (doc.readyState === "complete") start();
+  else win.addEventListener("load", start, { once: true });
 }
 
 export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gram18" } = {}) {
@@ -274,6 +278,7 @@ export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gra
   td.label { color: #666; width: 40%; }
   td.value { font-weight: 600; width: 60%; }
   .footer { margin-top: clamp(18px, 4vw, 30px); text-align: center; font-size: clamp(10px, 2.8vw, 11px); color: #999; }
+  ${printToolbarCss()}
   ${watermarkCss()}
   @media print {
     body { padding: 8mm; }
@@ -282,6 +287,7 @@ export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gra
 </style>
 </head>
 <body>
+  ${printToolbarHtml()}
   ${watermarkHtml()}
   <div class="report-body">
   <h1>آبشده قصر طلا</h1>
@@ -293,6 +299,65 @@ export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gra
 </html>`;
 }
 
+function amountCell(value, digits) {
+  const n = Number(value) || 0;
+  const eps = digits > 0 ? 1e-6 : 0.5;
+  if (Math.abs(n) < eps) return "";
+  if (digits > 0) return fa(Math.abs(n), { maximumFractionDigits: digits });
+  return fa(Math.round(Math.abs(n)));
+}
+
+function balanceCell(value, digits) {
+  const n = Number(value) || 0;
+  const eps = digits > 0 ? 1e-6 : 0.5;
+  if (Math.abs(n) < eps) return fa(0);
+  const text = digits > 0
+    ? fa(Math.abs(n), { maximumFractionDigits: digits })
+    : fa(Math.round(Math.abs(n)));
+  return n < 0 ? `−${text}` : text;
+}
+
+function docWhen(doc) {
+  const raw = String(doc.zaman_sabt || doc.tarikh || "").trim();
+  if (raw) {
+    const [date, time] = raw.split(/\s+/);
+    return { date: date || "", time: time || "" };
+  }
+  if (doc.created_at) return { date: formatStamp(doc.created_at), time: "" };
+  return { date: "", time: "" };
+}
+
+function sharhText(doc) {
+  if (doc.isOpening) return "مانده از قبل";
+  const type = doc.docType && doc.docType !== "—" ? String(doc.docType) : "";
+  const text = String(doc.explanation || "").trim();
+  if (!text) return type || "—";
+  if (!type || text.includes(type)) return text;
+  return `${type} — ${text}`;
+}
+
+function withOpeningBalance(docs) {
+  if (!docs.length) return docs;
+  const first = docs[0];
+  const openGold = (Number(first.goldBalance) || 0) - signedGoldGrams(first);
+  const openCash = (Number(first.cashBalance) || 0) - (Number(first.money) || 0);
+  if (Math.abs(openGold) < 1e-6 && Math.abs(openCash) < 0.5) return docs;
+  return [
+    {
+      id: "opening",
+      isOpening: true,
+      docType: "مانده از قبل",
+      explanation: "مانده از قبل",
+      goldBalance: openGold,
+      cashBalance: openCash,
+      money: 0,
+      tabdilVazn750: 0,
+      weight: 0,
+    },
+    ...docs,
+  ];
+}
+
 export function buildOrdersReceiptHtml(
   orders,
   {
@@ -301,54 +366,41 @@ export function buildOrdersReceiptHtml(
     priceLabelMode = "mesghal_and_gram18",
     ledgerDocs,
     preferLedger = false,
+    customerName = "",
   } = {}
 ) {
-  const unitLabel = priceLabelMode === "gram18_only" ? "مظنه" : "مظنه ۱۷";
   // Explicit ledgerDocs (even empty) means: use Tahesab only, never invent from app orders.
   const useLedger = preferLedger || ledgerDocs !== undefined;
-  const { docs, goldBalance, cashBalance } = useLedger
+  const { docs: sourceDocs, goldBalance, cashBalance } = useLedger
     ? normalizeTahesabLedgerDocs(Array.isArray(ledgerDocs) ? ledgerDocs : [])
     : buildCustomerLedgerDocs(orders, { priceLabelMode });
-
-  // Every Tahesab row: buy/sale, ورود/خروج طلا, and طلب/بدهی (حواله). Never date-filter.
+  const docs = withOpeningBalance(sourceDocs);
 
   const rowsHtml = docs
-    .map((doc, idx) => {
-      const isPay = doc.kind === "payment";
-      const stamp = doc.created_at
-        ? formatStamp(doc.created_at)
-        : doc.zaman_sabt || "—";
-      const signed = signedGoldGrams(doc);
-      const goldIn = signed > 1e-9 ? formatGram(signed) : "—";
-      const goldOut = signed < -1e-9 ? formatGram(signed) : "—";
-      const detail = [
-        doc.mazaneh != null ? `${unitLabel} ${fa(Math.round(doc.mazaneh))}` : "",
-        ledgerCellAyar(doc) !== "—" ? `عیار ${ledgerCellAyar(doc)}` : "",
-        ledgerCellLab(doc) !== "—" ? ledgerCellLab(doc) : "",
-        ledgerCellAng(doc) !== "—" ? `انگ ${ledgerCellAng(doc)}` : "",
-        ledgerCellWeight(doc) !== "—" && ledgerCellTabdil750(doc) !== "—"
-          ? `وزن ${ledgerCellWeight(doc)} · ۷۵۰ ${ledgerCellTabdil750(doc)}`
-          : "",
-      ].filter(Boolean).join(" · ");
-      return `<article class="doc ${isPay ? "doc--pay" : "doc--trade"}${doc.isAbshode ? " doc--abshode" : ""}">
-        <div class="doc__top">
-          <span class="doc__num">${fa(idx + 1)}</span>
-          <span class="doc__type">${doc.docType}</span>
-          <span class="doc__time" dir="ltr">${stamp}</span>
-        </div>
-        <p class="doc__explain">${doc.explanation || "—"}</p>
-        ${detail ? `<p class="doc__detail">${detail}</p>` : ""}
-        <div class="doc__moves">
-          <div class="doc__move"><span>ورود طلا</span><b>${goldIn}</b></div>
-          <div class="doc__move"><span>خروج طلا</span><b>${goldOut}</b></div>
-          <div class="doc__move"><span>طلب / بدهی</span><b>${cashMoveLabel(doc)}</b></div>
-        </div>
-        <p class="doc__bal">ته‌حساب طلا ${formatBedBes(doc.goldBalance, { digits: 3 })} · ته‌حساب نقد ${formatBedBes(doc.cashBalance, { digits: 0 })}</p>
-      </article>`;
+    .map((doc) => {
+      const signed = doc.isOpening ? 0 : signedGoldGrams(doc);
+      const money = doc.isOpening ? 0 : Number(doc.money) || 0;
+      const when = docWhen(doc);
+      const fee = doc.fi != null && Number.isFinite(Number(doc.fi)) && Number(doc.fi) !== 0
+        ? doc.fi
+        : doc.mazaneh;
+      return `<tr>
+        <td class="date">${when.date}${when.time ? `<br><span class="time">${when.time}</span>` : ""}</td>
+        <td class="num">${doc.shFactor || ""}</td>
+        <td class="explain">${sharhText(doc)}</td>
+        <td>${doc.noKar || ""}</td>
+        <td class="num">${fee != null && Number(fee) !== 0 ? fa(Math.round(Number(fee))) : ""}</td>
+        <td class="num">${amountCell(signed < 0 ? signed : 0, 3)}</td>
+        <td class="num">${amountCell(signed > 0 ? signed : 0, 3)}</td>
+        <td class="num bal">${balanceCell(doc.goldBalance, 3)}</td>
+        <td class="num">${amountCell(money < 0 ? money : 0, 0)}</td>
+        <td class="num">${amountCell(money > 0 ? money : 0, 0)}</td>
+        <td class="num bal">${balanceCell(doc.cashBalance, 0)}</td>
+      </tr>`;
     })
     .join("");
 
-  const rangeLabel = "جزئیات اسناد ته‌حساب";
+  const who = customerName ? `<p class="who">${customerName}</p>` : "";
 
   return `
 <!DOCTYPE html>
@@ -356,7 +408,7 @@ export function buildOrdersReceiptHtml(
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<title>گزارش سفارش‌ها</title>
+<title>گزارش ته حساب</title>
 <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600;700&display=swap" rel="stylesheet" />
 <style>
   * { box-sizing: border-box; }
@@ -365,60 +417,84 @@ export function buildOrdersReceiptHtml(
     font-family: 'Vazirmatn', sans-serif;
     direction: rtl;
     margin: 0;
-    padding: clamp(12px, 4vw, 40px);
+    padding: 8px 8px 24px;
     color: #1a1508;
     background: #fff;
-    max-width: 100%;
-    overflow-x: hidden;
   }
-  h1 { font-size: clamp(16px, 4.2vw, 20px); text-align: center; margin: 0 0 4px; }
-  .sub { text-align: center; color: #666; font-size: clamp(11px, 3vw, 12px); margin-bottom: clamp(16px, 4vw, 28px); }
-  .doc { border-bottom: 1px solid #e6e0d2; padding: 10px 0 12px; }
-  .doc--pay { background: #f3f8ff; margin: 0 -8px; padding: 10px 8px 12px; }
-  .doc--abshode { background: #fff9ef; }
-  .doc__top { display: flex; align-items: baseline; gap: 8px; }
-  .doc__num { font-weight: 700; color: #888; min-width: 1.6em; }
-  .doc__type { font-weight: 800; font-size: 13px; }
-  .doc__time { margin-right: auto; color: #666; font-size: 11px; font-variant-numeric: tabular-nums; }
-  .doc__explain { margin: 4px 0 2px; font-size: 12px; line-height: 1.6; color: #333; }
-  .doc__detail { margin: 0 0 6px; font-size: 10.5px; color: #777; line-height: 1.6; }
-  .doc__moves { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
-  .doc__move { background: #f7f2e4; border-radius: 8px; padding: 6px 4px; text-align: center; }
-  .doc__move span { display: block; font-size: 10px; color: #666; margin-bottom: 2px; }
-  .doc__move b { font-size: 12px; font-weight: 800; font-variant-numeric: tabular-nums; }
-  .doc__bal { margin: 6px 0 0; font-size: 10.5px; color: #555; font-weight: 700; }
+  h1 { font-size: 16px; text-align: center; margin: 8px 0 2px; }
+  .who { text-align: center; margin: 0 0 10px; font-size: 13px; font-weight: 700; }
+  .table-wrap { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+  table { width: 100%; min-width: 980px; border-collapse: collapse; }
+  th, td {
+    border: 1px solid #d5d0c6;
+    padding: 4px 3px;
+    font-size: 9px;
+    text-align: center;
+    vertical-align: middle;
+    word-break: break-word;
+  }
+  thead th {
+    background: #1b2740;
+    color: #fff;
+    font-weight: 700;
+    font-size: 9px;
+    line-height: 1.35;
+  }
+  td.explain { text-align: right; min-width: 140px; }
+  td.num, td.date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  td.date .time { color: #666; font-size: 8px; }
+  td.bal { font-weight: 700; }
+  tr:nth-child(even) td { background: #faf8f3; }
   .summary {
-    margin-top: clamp(14px, 3vw, 20px);
+    margin-top: 14px;
     text-align: right;
-    font-size: clamp(11px, 3vw, 13px);
+    font-size: 12px;
     font-weight: 700;
     line-height: 1.8;
   }
-  .legend { font-size: 11px; font-weight: 500; color: #666; margin-top: 8px; }
-  .footer { margin-top: clamp(18px, 4vw, 30px); text-align: center; font-size: clamp(10px, 2.8vw, 11px); color: #999; }
+  .footer { margin-top: 16px; text-align: center; font-size: 10px; color: #999; }
+  ${printToolbarCss()}
   ${watermarkCss()}
   @media print {
-    body { padding: 5mm; }
-    .doc { break-inside: avoid; }
-    @page { margin: 7mm; size: auto; }
+    body { padding: 0; }
+    .table-wrap { overflow: visible; }
+    table { min-width: 0; width: 100%; }
+    th, td { font-size: 7px; padding: 2px; }
+    thead th { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    @page { size: A4 landscape; margin: 6mm; }
   }
 </style>
 </head>
 <body>
+  ${printToolbarHtml()}
   ${watermarkHtml()}
   <div class="report-body">
   <h1>آبشده قصر طلا</h1>
-  <p class="sub">گزارش اسناد ته‌حساب (به‌ترتیب زمان) - ${rangeLabel}</p>
-  <div class="docs">${rowsHtml}</div>
+  ${who}
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>تاریخ سند</th>
+          <th>شماره سند</th>
+          <th>شرح سند</th>
+          <th>نام کار</th>
+          <th>فی</th>
+          <th>بدهکار طلا</th>
+          <th>بستانکار طلا</th>
+          <th>مانده طلا</th>
+          <th>بدهکار پول</th>
+          <th>بستانکار پول</th>
+          <th>مانده پول</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml}</tbody>
+    </table>
+  </div>
   <p class="summary">
     مانده نهایی طلا: ${formatBedBes(goldBalance, { digits: 3 })}<br />
     مانده نهایی نقد: ${formatBedBes(cashBalance, { digits: 0 })}<br />
-    تعداد اسناد: ${fa(docs.length)}
-  </p>
-  <p class="legend">
-    بد = بدهکار &nbsp;|&nbsp; بس = بستانکار &nbsp;|&nbsp;
-    منبع گزارش: همه اسناد ته‌حساب مشتری، از جمله خرید و فروش، ورود و خروج طلا، و طلب و بدهی (حواله).
-    ورود طلا وزن افزوده به حساب مشتری است و خروج طلا وزن کسرشده. طلب / بدهی همان حواله نقدی است: بس طلب، بد بدهی.
+    تعداد اسناد: ${fa(sourceDocs.length)}
   </p>
   <p class="footer">این گزارش در تاریخ ${formatDate(new Date().toISOString())} صادر شده است.</p>
   </div>
@@ -438,6 +514,7 @@ export function downloadOrdersReceipt(
     priceLabelMode = "mesghal_and_gram18",
     ledgerDocs,
     preferLedger = false,
+    customerName = "",
   } = {}
 ) {
   printHtml(
@@ -447,6 +524,7 @@ export function downloadOrdersReceipt(
       priceLabelMode,
       ledgerDocs,
       preferLedger,
+      customerName,
     })
   );
 }
