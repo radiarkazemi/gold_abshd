@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, date, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ from app.models_db import (
     ExpertHedgeSideEnum,
 )
 from app.services.orders import (
+    cached_user_balances,
     order_to_dict,
     weight_equivalent,
     order_total_toman,
@@ -171,6 +173,7 @@ def _pending_orders(db: Session) -> list[Order]:
     now = datetime.utcnow()
     return (
         db.query(Order)
+        .options(joinedload(Order.user))
         .filter(
             Order.status == OrderStatusEnum.pending,
             Order.pending_deadline_at.isnot(None),
@@ -186,6 +189,7 @@ def _accepted_today_orders(db: Session) -> list[Order]:
     start, end = _tehran_today_bounds_utc_naive()
     return (
         db.query(Order)
+        .options(joinedload(Order.user))
         .filter(
             Order.status == OrderStatusEnum.accepted,
             Order.tahesab_removed_at.is_(None),
@@ -305,6 +309,26 @@ def _hedge_out(db: Session, h: ExpertHedge) -> dict:
     }
 
 
+def _prime_hedge_cache(db: Session, order_ids: list[str], cache: dict[str, float]) -> None:
+    """One query for every order's covered grams. Missing orders are zero."""
+    missing = [order_id for order_id in order_ids if order_id not in cache]
+    if not missing:
+        return
+    for order_id in missing:
+        cache[order_id] = 0.0
+    rows = (
+        db.query(
+            ExpertHedge.related_order_id,
+            func.coalesce(func.sum(ExpertHedge.weight_gram18), 0),
+        )
+        .filter(ExpertHedge.related_order_id.in_(missing))
+        .group_by(ExpertHedge.related_order_id)
+        .all()
+    )
+    for order_id, total in rows:
+        cache[order_id] = float(total or 0)
+
+
 def _order_hedged_weight(db: Session, order_id: str, cache: dict[str, float] | None = None) -> float:
     if cache is not None and order_id in cache:
         return cache[order_id]
@@ -362,8 +386,12 @@ def get_desk(db: Session) -> dict:
         logger.exception("[expert] reconcile orders removed in Tahesab failed")
 
     hedge_cache: dict[str, float] = {}
-    pending = [_enrich_order(db, o, hedge_cache) for o in _pending_orders(db)]
-    accepted = [_enrich_order(db, o, hedge_cache) for o in _accepted_today_orders(db)]
+    pending_rows = _pending_orders(db)
+    accepted_rows = _accepted_today_orders(db)
+    _prime_hedge_cache(db, [o.id for o in pending_rows] + [o.id for o in accepted_rows], hedge_cache)
+    with cached_user_balances():
+        pending = [_enrich_order(db, o, hedge_cache) for o in pending_rows]
+        accepted = [_enrich_order(db, o, hedge_cache) for o in accepted_rows]
 
     pending_buy = [o for o in pending if o.get("side") == "buy"]
     pending_sell = [o for o in pending if o.get("side") == "sell"]
@@ -685,6 +713,7 @@ def get_day_report(db: Session, day: date) -> dict:
     )
     accepted = (
         db.query(Order)
+        .options(joinedload(Order.user))
         .filter(
             Order.status == OrderStatusEnum.accepted,
             Order.tahesab_removed_at.is_(None),
@@ -701,7 +730,9 @@ def get_day_report(db: Session, day: date) -> dict:
         logger.exception("[expert] day-report reconcile failed")
     hedges = _visible_hedges(hedges)
     hedge_cache: dict[str, float] = {}
-    accepted_out = [_enrich_order(db, o, hedge_cache) for o in accepted]
+    _prime_hedge_cache(db, [o.id for o in accepted], hedge_cache)
+    with cached_user_balances():
+        accepted_out = [_enrich_order(db, o, hedge_cache) for o in accepted]
     return {
         "date": day.isoformat(),
         "hedges": [_hedge_out(db, h) for h in hedges],

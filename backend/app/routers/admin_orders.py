@@ -1,7 +1,8 @@
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, WebSocket, WebSocketDisconnect, Query, HTTPException
-from sqlalchemy.orm import Session
+from sqlalchemy import func
+from sqlalchemy.orm import Session, joinedload
 import logging
 
 from app.db import get_db
@@ -11,6 +12,7 @@ from app.models_db import Order, OrderStatusEnum
 from app.schemas.order import OrderOut, OrderDecisionIn
 from app.schemas.admin import PhoneOrderCreateIn
 from app.services.orders import (
+    cached_user_balances,
     decide_order as decide_order_db,
     create_phone_order as create_phone_order_db,
     order_to_dict,
@@ -32,7 +34,7 @@ async def list_orders(status: str | None = None, db: Session = Depends(get_db), 
     until the customer retries. Other status filters keep newest-first
     chronological order.
     """
-    query = db.query(Order)
+    query = db.query(Order).options(joinedload(Order.user))
     if status:
         query = query.filter(Order.status == OrderStatusEnum(status))
         if status == "pending":
@@ -42,10 +44,31 @@ async def list_orders(status: str | None = None, db: Session = Depends(get_db), 
                 Order.pending_deadline_at > now,
             )
             orders = query.order_by(Order.pending_deadline_at.asc()).all()
-            return [order_to_admin_out(db, o) for o in orders]
+            with cached_user_balances():
+                return [order_to_admin_out(db, o) for o in orders]
 
     orders = query.order_by(Order.created_at.desc()).all()
-    return [order_to_admin_out(db, o) for o in orders]
+    with cached_user_balances():
+        return [order_to_admin_out(db, o) for o in orders]
+
+
+@router.get("/count")
+async def order_count(
+    status: str | None = None,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("orders")),
+):
+    """How many orders, without building each row. The desk stat uses this."""
+    query = db.query(func.count(Order.id))
+    if status:
+        query = query.filter(Order.status == OrderStatusEnum(status))
+        if status == "pending":
+            now = datetime.utcnow()
+            query = query.filter(
+                Order.pending_deadline_at.isnot(None),
+                Order.pending_deadline_at > now,
+            )
+    return {"count": int(query.scalar() or 0)}
 
 
 @router.get("/bot-status")

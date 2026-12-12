@@ -422,20 +422,29 @@ def build_message(
     return " ".join(parts)
 
 
-async def loop() -> None:
-    """Background pass. The switch defaults off, so this sleeps until an admin turns it on."""
+def _run_tick_in_session() -> None:
+    """One pass on its own connection, off the request loop."""
     from app.db import SessionLocal
 
+    db = SessionLocal()
+    try:
+        if is_enabled(db):
+            run_once(db)
+    finally:
+        db.close()
+
+
+async def loop() -> None:
+    """Background pass. The switch defaults off, so this sleeps until an admin turns it on.
+
+    The pass runs on a worker thread. A tick that reads the whole day must
+    not freeze price updates and order placement on the client and the desk.
+    """
     await asyncio.sleep(5)
     logger.info("[expert-bot] loop started")
     while True:
         try:
-            db = SessionLocal()
-            try:
-                if is_enabled(db):
-                    run_once(db)
-            finally:
-                db.close()
+            await asyncio.to_thread(_run_tick_in_session)
         except Exception:
             logger.exception("[expert-bot] tick failed")
         await asyncio.sleep(4)
@@ -679,6 +688,7 @@ def _open_remains(db: Session) -> list[dict]:
     """Card surplus only, on the newest orders, at the locked raw مظنه."""
     accepted = [o for o in expert_desk._accepted_today_orders(db) if _is_gold(o)]
     cache: dict[str, float] = {}
+    expert_desk._prime_hedge_cache(db, [order.id for order in accepted], cache)
     rows = []
     for order in accepted:
         hedged = expert_desk._order_hedged_weight(db, order.id, cache)
@@ -726,6 +736,7 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
     ]
     hedges = expert_desk._hedges_today(db)
     cache: dict[str, float] = {}
+    expert_desk._prime_hedge_cache(db, [order.id for order in accepted], cache)
 
     def open_weight(order: Order) -> float:
         hedged = expert_desk._order_hedged_weight(db, order.id, cache)

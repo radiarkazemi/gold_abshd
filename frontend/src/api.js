@@ -481,6 +481,19 @@ export async function fetchOrder(orderId) {
   return res.json();
 }
 
+export async function fetchOrderCount(status) {
+  const url = apiUrl("/api/admin/orders/count");
+  if (status) url.searchParams.set("status", status);
+  const res = await fetch(url, { headers: { ...adminAuthHeaders() } });
+  if (res.status === 401 || res.status === 403) {
+    clearAdminToken();
+    throw new Error("ADMIN_SESSION_EXPIRED");
+  }
+  if (!res.ok) throw new Error("Failed to fetch order count");
+  const data = await res.json();
+  return Number(data.count) || 0;
+}
+
 export async function fetchOrders(status) {
   const url = apiUrl("/api/admin/orders");
   if (status) url.searchParams.set("status", status);
