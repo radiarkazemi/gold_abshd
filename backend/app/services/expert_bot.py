@@ -148,7 +148,7 @@ def plan_tick(
     del tehran_weight, tehran_direction  # kept so older callers still run
     held = []
     groups: dict[int, dict[str, list]] = {}
-    remain_left: dict[tuple, float] = {}
+    remain_units: list[dict] = []
     for rem in remains or []:
         if rem.get("quote") is None:
             continue
@@ -156,9 +156,20 @@ def plan_tick(
         if side not in ("buy", "sell"):
             continue
         kind = rem.get("kind") or "abshode"
+        weight = float(rem.get("weight") or 0)
+        if weight <= 1e-9:
+            continue
         key = market_key(side, rem["quote"], spread, kind)
-        slot = (key, side, kind)
-        remain_left[slot] = remain_left.get(slot, 0.0) + float(rem.get("weight") or 0)
+        remain_units.append(
+            {
+                "order": {"id": rem["id"]} if rem.get("id") else None,
+                "left": weight,
+                "key": key,
+                "kind": kind,
+                "side": side,
+                "remain": True,
+            }
+        )
 
     for row in rows:
         if row.get("price_status") == "unknown" or row.get("quote") is None:
@@ -173,16 +184,68 @@ def plan_tick(
 
     accept: list[dict] = []
     accepted_ids: set = set()
-    keys = set(groups) | {slot[0] for slot in remain_left}
+    covers: list[dict] = []
+    keys = set(groups) | {unit["key"] for unit in remain_units}
     gaps = gaps or {}
+
+    def _closest_pair(buys: list[dict], sells: list[dict]):
+        best = None
+        for sell in sells:
+            if sell["left"] <= 1e-9:
+                continue
+            for buy in buys:
+                if buy["left"] <= 1e-9:
+                    continue
+                gap = abs(sell["key"] - buy["key"])
+                if best is None or gap < best[0]:
+                    best = (gap, buy, sell)
+        return best
+
+    # A book's own buys and sells already net on its card, at every price.
+    # Only the surplus side is free for a new order. Otherwise a 5g buy
+    # is swallowed by a sell that existing buys already use, and the
+    # leftover never reaches متفرقه.
+    for kind in KIND_ORDER:
+        book_buys = [u for u in remain_units if u["kind"] == kind and u["side"] == "buy"]
+        book_sells = [u for u in remain_units if u["kind"] == kind and u["side"] == "sell"]
+        while True:
+            found = _closest_pair(book_buys, book_sells)
+            if found is None:
+                break
+            _, buy, sell = found
+            take = min(buy["left"], sell["left"])
+            if take <= 1e-9:
+                break
+            buy["left"] -= take
+            sell["left"] -= take
+
+    def note_cover(buy: dict, sell: dict, take: float) -> None:
+        if buy["kind"] == sell["kind"] or take <= 1e-9:
+            return
+        buy_order = buy.get("order")
+        sell_order = sell.get("order")
+        covers.append(
+            {
+                "buy_id": buy_order["id"] if buy_order else None,
+                "sell_id": sell_order["id"] if sell_order else None,
+                "weight": take,
+                "buy_new": not buy.get("remain"),
+                "sell_new": not sell.get("remain"),
+            }
+        )
 
     def units(key: int, side: str) -> list[dict]:
         built: list[dict] = []
         pending = list(groups.get(key, {}).get(side, []))
         for kind in KIND_ORDER:
-            weight = float(remain_left.get((key, side, kind), 0.0) or 0.0)
-            if weight > 1e-9:
-                built.append({"order": None, "left": weight, "key": key, "kind": kind})
+            for unit in remain_units:
+                if (
+                    unit["key"] == key
+                    and unit["side"] == side
+                    and unit["kind"] == kind
+                    and unit["left"] > 1e-9
+                ):
+                    built.append(unit)
             for row in pending:
                 if (row.get("kind") or "abshode") == kind:
                     built.append(
@@ -191,6 +254,8 @@ def plan_tick(
                             "left": float(row.get("weight") or 0),
                             "key": key,
                             "kind": kind,
+                            "side": side,
+                            "remain": False,
                         }
                     )
         return built
@@ -216,9 +281,10 @@ def plan_tick(
                 continue
             buy["left"] -= take
             sell["left"] -= take
+            note_cover(buy, sell, take)
             for unit in (buy, sell):
                 order = unit["order"]
-                if order is not None and order["id"] not in accepted_ids:
+                if order is not None and not unit.get("remain") and order["id"] not in accepted_ids:
                     accepted_ids.add(order["id"])
                     accept.append(order)
             if buy["left"] <= 1e-9:
@@ -244,8 +310,8 @@ def plan_tick(
                 rank = (
                     _kind_rank(buy["kind"]),
                     _kind_rank(sell["kind"]),
-                    0 if buy["order"] is None else 1,
-                    0 if sell["order"] is None else 1,
+                    0 if buy.get("remain") else 1,
+                    0 if sell.get("remain") else 1,
                     gap,
                 )
                 if best is None or rank < best[0]:
@@ -258,26 +324,12 @@ def plan_tick(
             break
         buy["left"] -= take
         sell["left"] -= take
+        note_cover(buy, sell, take)
         for unit in (buy, sell):
             order = unit["order"]
-            if order is not None and order["id"] not in accepted_ids:
+            if order is not None and not unit.get("remain") and order["id"] not in accepted_ids:
                 accepted_ids.add(order["id"])
                 accept.append(order)
-
-    # Same kind and same مظنه still join, so the grams that do not cancel
-    # become that book's مانده. A lower kind is not pulled in this way.
-    for key in keys:
-        touched = {
-            ((row.get("kind") or "abshode"), row.get("side"))
-            for row in accept
-            if market_key(row.get("side"), row.get("quote"), spread, row.get("kind") or "abshode") == key
-        }
-        for side in ("buy", "sell"):
-            for row in groups.get(key, {}).get(side, []):
-                kind = row.get("kind") or "abshode"
-                if (kind, side) in touched and row["id"] not in accepted_ids:
-                    accepted_ids.add(row["id"])
-                    accept.append(row)
 
     waiting = []
     for bucket in groups.values():
@@ -300,6 +352,7 @@ def plan_tick(
         "waiting": waiting,
         "skipped_reason": reason,
         "from_tehran": False,
+        "covers": covers,
     }
 
 
@@ -400,6 +453,33 @@ async def loop() -> None:
         await asyncio.sleep(4)
 
 
+def _apply_covers(db: Session, covers: list[dict], accepted_now: set) -> None:
+    """Take cross-book grams off both orders so each مانده actually moves.
+
+    A cover is skipped when the new order on that side was not accepted.
+    """
+    totals: dict[str, float] = {}
+    for cover in covers:
+        buy_id = cover.get("buy_id")
+        sell_id = cover.get("sell_id")
+        if cover.get("buy_new") and buy_id not in accepted_now:
+            continue
+        if cover.get("sell_new") and sell_id not in accepted_now:
+            continue
+        weight = float(cover.get("weight") or 0)
+        if weight <= 1e-9:
+            continue
+        for order_id in (buy_id, sell_id):
+            if order_id:
+                totals[order_id] = totals.get(order_id, 0.0) + weight
+    if not totals:
+        return
+    rows = db.query(Order).filter(Order.id.in_(list(totals))).all()
+    for row in rows:
+        row.bot_covered_weight = float(row.bot_covered_weight or 0) + totals[row.id]
+    db.commit()
+
+
 def _tick(db: Session) -> dict:
     from fastapi import HTTPException
 
@@ -443,16 +523,19 @@ def _tick(db: Session) -> dict:
     plan = plan_tick(rows, spread=spread, remains=_open_remains(db), gaps=get_gaps(db))
     accepted_briefs = []
     errors = []
+    accepted_now: set = set()
     for row in plan["accept"]:
         try:
             decide_order(db, row["id"], "accepted")
             accepted_briefs.append(briefs[row["id"]])
+            accepted_now.add(row["id"])
         except HTTPException as exc:
             errors.append(f"{row['id']}: {exc.detail}")
         except Exception as exc:
             db.rollback()
             logger.exception("[expert-bot] accept failed for %s", row["id"])
             errors.append(f"{row['id']}: {exc}")
+    _apply_covers(db, plan.get("covers") or [], accepted_now)
 
     held_ids = {r["id"] for r in plan["held"]}
     buy_open, sell_open, buy_gross, sell_gross = _book_open(db)
@@ -542,13 +625,15 @@ def _open_remains(db: Session) -> list[dict]:
     remains = []
     for order in accepted:
         hedged = expert_desk._order_hedged_weight(db, order.id, cache)
-        weight = max(0.0, _desk_weight(db, order) - hedged)
+        covered = float(getattr(order, "bot_covered_weight", 0) or 0)
+        weight = max(0.0, _desk_weight(db, order) - hedged - covered)
         raw = order.mesghal17_raw_price_at_submit
         if weight <= 1e-6 or raw is None:
             continue
         side = order.side.value if hasattr(order.side, "value") else order.side
         remains.append(
             {
+                "id": order.id,
                 "side": side,
                 "kind": _order_kind(order),
                 "weight": weight,
@@ -570,7 +655,8 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
 
     def open_weight(order: Order) -> float:
         hedged = expert_desk._order_hedged_weight(db, order.id, cache)
-        return max(0.0, _desk_weight(db, order) - hedged)
+        covered = float(getattr(order, "bot_covered_weight", 0) or 0)
+        return max(0.0, _desk_weight(db, order) - hedged - covered)
 
     def side_of(order: Order) -> str:
         return order.side.value if hasattr(order.side, "value") else order.side

@@ -333,12 +333,13 @@ def _enrich_order(db: Session, order: Order, hedge_cache: dict[str, float]) -> d
     physical = float(weight_equivalent(order))
     w, ayar = _desk_order_weight(db, order)
     hedged = _order_hedged_weight(db, order.id, hedge_cache)
+    covered = float(getattr(order, "bot_covered_weight", 0) or 0)
     d["weight_gram18"] = w
     d["physical_weight"] = physical
     d["motaferaghe_ayar"] = ayar
     d["money_toman"] = order_total_toman(order)
     d["hedged_weight"] = hedged
-    d["open_hedge_weight"] = max(0.0, w - hedged)
+    d["open_hedge_weight"] = max(0.0, w - hedged - covered)
     d["is_fully_hedged"] = hedged >= w - 1e-6
     return d
 

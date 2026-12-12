@@ -242,6 +242,67 @@ def test_motaferaghe_sell_uses_its_own_gap():
     assert {r["id"] for r in plan["accept"]} == {"buyer", "scrap"}
 
 
+def test_leftover_after_abshode_surplus_comes_from_motaferaghe():
+    """A 5g buy against 1g of free آبشده takes the other 4g from متفرقه."""
+    plan = expert_bot.plan_tick(
+        [_row("new_buy", "buy", 5, quote=110_670_000)],
+        spread=0,
+        gaps={
+            "abshode_abshode": 100_000,
+            "abshode_motaferaghe": 500_000,
+            "abshode_kartkhan": 0,
+        },
+        remains=[
+            {"id": "old_buy", "side": "buy", "kind": "abshode", "weight": 9, "quote": 110_670_000},
+            {"id": "old_sell", "side": "sell", "kind": "abshode", "weight": 10, "quote": 110_670_000},
+            {"id": "scrap", "side": "sell", "kind": "motaferaghe", "weight": 39, "quote": 110_670_000},
+        ],
+    )
+    assert [r["id"] for r in plan["accept"]] == ["new_buy"]
+    taken = [c for c in plan["covers"] if c["sell_id"] == "scrap"]
+    assert len(taken) == 1
+    assert abs(taken[0]["weight"] - 4) < 1e-9
+    assert taken[0]["buy_id"] == "new_buy"
+
+
+def test_balanced_abshode_does_not_accept_a_buy_on_its_own():
+    """Sells already netted by buys are not a free remain."""
+    plan = expert_bot.plan_tick(
+        [_row("big", "buy", 19, quote=110_680_000)],
+        spread=0,
+        gaps={
+            "abshode_abshode": 100_000,
+            "abshode_motaferaghe": 500_000,
+            "abshode_kartkhan": 0,
+        },
+        remains=[
+            {"id": "buys", "side": "buy", "kind": "abshode", "weight": 10, "quote": 110_680_000},
+            {"id": "sells", "side": "sell", "kind": "abshode", "weight": 10, "quote": 110_560_000},
+            {"id": "scrap", "side": "sell", "kind": "motaferaghe", "weight": 39, "quote": 100_000_000},
+        ],
+    )
+    assert plan["accept"] == []
+    assert plan["covers"] == []
+
+
+def test_buy_with_no_abshode_surplus_is_covered_by_motaferaghe():
+    plan = expert_bot.plan_tick(
+        [_row("big", "buy", 19, quote=110_680_000)],
+        spread=0,
+        gaps={
+            "abshode_abshode": 100_000,
+            "abshode_motaferaghe": 500_000,
+            "abshode_kartkhan": 0,
+        },
+        remains=[
+            {"id": "scrap", "side": "sell", "kind": "motaferaghe", "weight": 39, "quote": 110_790_000},
+        ],
+    )
+    assert [r["id"] for r in plan["accept"]] == ["big"]
+    assert abs(plan["covers"][0]["weight"] - 19) < 1e-9
+    assert plan["covers"][0]["sell_id"] == "scrap"
+
+
 def test_kartkhan_buy_uses_abshode_sell_before_motaferaghe():
     plan = expert_bot.plan_tick(
         [
@@ -425,8 +486,8 @@ def test_known_buy_and_sell_spread_is_the_same_quote():
 
     The 170,000 between those customer prices is the commission on top of
     the raw buy and sell. Each side is still the locked quote, so both
-    join the net. محمد buying at the same buy price joins too. The grams
-    that do not cancel stay as پوشش تهران.
+    join the net. محمد is the same price but nothing is left to place him
+    with, so he stays in line.
     """
     buy = SimpleNamespace(
         mesghal17_raw_price_at_submit=111_020_000,
@@ -454,7 +515,8 @@ def test_known_buy_and_sell_spread_is_the_same_quote():
         ],
         spread=120_000,
     )
-    assert {r["id"] for r in plan["accept"]} == {"taha", "sasi", "mohammad"}
+    assert {r["id"] for r in plan["accept"]} == {"taha", "sasi"}
+    assert [r["id"] for r in plan["waiting"]] == ["mohammad"]
     assert plan["held"] == []
     weight, direction = expert_bot.net_overlap(34, 10)
     assert direction == "buy_from_tehran"
