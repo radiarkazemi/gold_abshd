@@ -275,6 +275,100 @@ def test_abshode_inside_the_gap_is_used_before_exact_motaferaghe():
     assert abs(outside["covers"][0]["weight"] - 10) < 1e-9
 
 
+def test_seven_gram_buy_takes_the_three_gram_abshode_surplus_first():
+    """طاها's 7g uses the 3g left from محمد's 12g, then 4g of متفرقه.
+
+    Older orders that already net are not a remain, even at another price.
+    """
+    remains = expert_bot.card_surplus(
+        [
+            {
+                "id": "old_sell",
+                "side": "sell",
+                "kind": "abshode",
+                "weight": 100,
+                "quote": 110_000_000,
+                "created_at": "2026-12-12T08:00:00",
+            },
+            {
+                "id": "old_buy",
+                "side": "buy",
+                "kind": "abshode",
+                "weight": 100,
+                "quote": 110_900_000,
+                "created_at": "2026-12-12T08:01:00",
+            },
+            {
+                "id": "mohammad",
+                "side": "sell",
+                "kind": "abshode",
+                "weight": 12,
+                "quote": 110_620_000,
+                "created_at": "2026-12-12T16:03:25",
+            },
+            {
+                "id": "taha9",
+                "side": "buy",
+                "kind": "abshode",
+                "weight": 9,
+                "quote": 110_740_000,
+                "created_at": "2026-12-12T16:03:42",
+            },
+            {
+                "id": "scrap",
+                "side": "sell",
+                "kind": "motaferaghe",
+                "weight": 19.733,
+                "quote": 110_740_000,
+                "created_at": "2026-12-12T16:03:30",
+            },
+        ]
+    )
+    abshode = [row for row in remains if row["kind"] == "abshode"]
+    assert len(abshode) == 1
+    assert abshode[0]["id"] == "mohammad"
+    assert abs(abshode[0]["weight"] - 3) < 1e-9
+    plan = expert_bot.plan_tick(
+        [_row("taha7", "buy", 7, quote=110_760_000)],
+        spread=120_000,
+        gaps={
+            "abshode_abshode": 100_000,
+            "abshode_motaferaghe": 500_000,
+            "abshode_kartkhan": 20_000,
+        },
+        remains=remains,
+    )
+    assert [row["id"] for row in plan["accept"]] == ["taha7"]
+    taken = [cover for cover in plan["covers"] if cover["sell_id"] == "scrap"]
+    assert len(taken) == 1
+    assert abs(taken[0]["weight"] - 4) < 1e-9
+
+
+def test_a_hedged_book_does_not_offer_its_old_orders():
+    remains = expert_bot.card_surplus(
+        [
+            {
+                "id": "old_sell",
+                "side": "sell",
+                "kind": "abshode",
+                "weight": 100,
+                "quote": 110_680_000,
+                "created_at": "2026-12-12T08:00:00",
+            },
+            {
+                "id": "old_buy",
+                "side": "buy",
+                "kind": "abshode",
+                "weight": 50,
+                "quote": 110_680_000,
+                "created_at": "2026-12-12T08:01:00",
+            },
+        ],
+        {("abshode", "sell"): 50},
+    )
+    assert remains == []
+
+
 def test_leftover_after_abshode_surplus_comes_from_motaferaghe():
     """A 5g buy against 1g of free آبشده takes the other 4g from متفرقه."""
     plan = expert_bot.plan_tick(

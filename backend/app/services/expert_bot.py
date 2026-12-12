@@ -606,11 +606,80 @@ def _desk_spread(db: Session, gold: list[Order]) -> int:
     return 0
 
 
+def card_surplus(rows: list[dict], free: dict | None = None) -> list[dict]:
+    """The weight each card still shows, sitting on the newest orders.
+
+    A Tehran hedge with no order is removed from the oldest grams. What is
+    left of buys and sells then nets, and only the surplus side is offered,
+    taken from the newest orders. An old sell the card has already netted
+    is not a remain a new buy can use.
+    """
+    free = free or {}
+    grouped: dict[tuple, list] = {}
+    for row in rows:
+        weight = float(row.get("weight") or 0)
+        if weight <= 1e-9 or row.get("quote") is None:
+            continue
+        side = row.get("side")
+        if side not in ("buy", "sell"):
+            continue
+        kind = row.get("kind") or "abshode"
+        grouped.setdefault((kind, side), []).append(
+            {
+                "id": row.get("id"),
+                "side": side,
+                "kind": kind,
+                "weight": weight,
+                "quote": row.get("quote"),
+                "created_at": row.get("created_at") or "",
+            }
+        )
+    for key, group in grouped.items():
+        group.sort(key=lambda item: item["created_at"])
+        hedge = float(free.get(key) or 0)
+        for item in group:
+            take = min(hedge, item["weight"])
+            item["weight"] -= take
+            hedge -= take
+    remains = []
+    kinds = {key[0] for key in grouped}
+    for kind in kinds:
+        buys = [item for item in grouped.get((kind, "buy"), []) if item["weight"] > 1e-9]
+        sells = [item for item in grouped.get((kind, "sell"), []) if item["weight"] > 1e-9]
+        sell_weight = sum(item["weight"] for item in sells)
+        buy_weight = sum(item["weight"] for item in buys)
+        if sell_weight > buy_weight + 1e-9:
+            pool = sells
+            left = sell_weight - buy_weight
+        elif buy_weight > sell_weight + 1e-9:
+            pool = buys
+            left = buy_weight - sell_weight
+        else:
+            continue
+        for item in sorted(pool, key=lambda row: row["created_at"], reverse=True):
+            take = min(left, item["weight"])
+            if take <= 1e-9:
+                continue
+            remains.append(
+                {
+                    "id": item["id"],
+                    "side": item["side"],
+                    "kind": item["kind"],
+                    "weight": take,
+                    "quote": item["quote"],
+                }
+            )
+            left -= take
+            if left <= 1e-9:
+                break
+    return remains
+
+
 def _open_remains(db: Session) -> list[dict]:
-    """Accepted open grams, by book and side, at the locked raw مظنه."""
+    """Card surplus only, on the newest orders, at the locked raw مظنه."""
     accepted = [o for o in expert_desk._accepted_today_orders(db) if _is_gold(o)]
     cache: dict[str, float] = {}
-    remains = []
+    rows = []
     for order in accepted:
         hedged = expert_desk._order_hedged_weight(db, order.id, cache)
         covered = float(getattr(order, "bot_covered_weight", 0) or 0)
@@ -619,16 +688,33 @@ def _open_remains(db: Session) -> list[dict]:
         if weight <= 1e-6 or raw is None:
             continue
         side = order.side.value if hasattr(order.side, "value") else order.side
-        remains.append(
+        created = order.created_at.isoformat() if order.created_at else ""
+        rows.append(
             {
                 "id": order.id,
                 "side": side,
                 "kind": _order_kind(order),
                 "weight": weight,
                 "quote": round(float(raw)),
+                "created_at": created,
             }
         )
-    return remains
+    hedges = expert_desk._visible_hedges(expert_desk._hedges_today(db))
+    free: dict[tuple, float] = {}
+    for hedge in hedges:
+        if hedge.related_order_id:
+            continue
+        book = expert_desk.hedge_book(hedge)
+        hedge_side = hedge.side.value if hasattr(hedge.side, "value") else hedge.side
+        if hedge_side == ExpertHedgeSideEnum.buy_from_dealer.value:
+            order_side = "buy"
+        elif hedge_side == ExpertHedgeSideEnum.sell_to_dealer.value:
+            order_side = "sell"
+        else:
+            continue
+        key = (book, order_side)
+        free[key] = free.get(key, 0.0) + float(hedge.weight_gram18)
+    return card_surplus(rows, free)
 
 
 def _book_open(db: Session) -> tuple[float, float, float, float]:
