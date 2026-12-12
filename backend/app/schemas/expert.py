@@ -54,6 +54,9 @@ class ExpertHedgeRelatedOrder(BaseModel):
     customer_name: Optional[str] = None
     customer_code: Optional[str] = None
     weight_gram18: float = 0.0
+    physical_weight: Optional[float] = None
+    goldbridge_item_id: Optional[int] = None
+    motaferaghe_ayar: Optional[float] = None
     mesghal17_price_at_submit: Optional[float] = None
     created_at: Optional[datetime] = None
     updated_at: Optional[datetime] = None

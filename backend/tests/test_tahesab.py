@@ -468,7 +468,7 @@ def test_sync_motaferaghe_sell_is_shop_buy_ayar_740(mock_sync_user, mock_sanad):
     assert code == "GAMOTAFERAGHEFACTOR0001"
     kwargs = mock_sanad.call_args.kwargs
     assert kwargs["buy_or_sale"] == 0  # shop buys scrap from the customer
-    assert kwargs["ayar"] == 740
+    assert kwargs["ayar"] == 745  # desk عیار; Tahesab converts this to 750
     assert kwargs["is_abshode"] == 0  # خرید متفرقه
     assert kwargs["zaman_tasvie"] == ""  # بدون تسویه
     assert kwargs["mazaneh_is_gram"] == 0  # مظنه مثقال۱۷, not گرم
@@ -476,6 +476,7 @@ def test_sync_motaferaghe_sell_is_shop_buy_ayar_740(mock_sync_user, mock_sanad):
     assert kwargs["mablagh_kol"] == 2.0 * 10_000_000 * 10  # وزن × قیمت گرم × scale
     assert kwargs["mazaneh"] == 43_900_000 * 10  # مثقال۱۷ = گرم × 4.39
     assert "متفرقه" in kwargs["sharh"]
+    assert "745" in kwargs["sharh"]
     assert "1043" in kwargs["sharh"]
     assert "cccccccc" in kwargs["sharh"]
 

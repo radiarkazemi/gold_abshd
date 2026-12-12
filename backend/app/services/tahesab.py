@@ -753,7 +753,7 @@ def _factor_code_for_order(order_id: str) -> str:
     return code[:40]
 
 
-def _order_sharh(order, user) -> str:
+def _order_sharh(order, user, *, motaferaghe_ayar: float | None = None) -> str:
     """Full شرح written into Tahesab for accepted app orders."""
     from app.services.price_cards import is_motaferaghe_card, is_naghd_kartkhan_card
 
@@ -766,7 +766,9 @@ def _order_sharh(order, user) -> str:
     if is_naghd_kartkhan_card(item_id):
         return f"اپ نقد کارتخوان {side_fa} طلا کد مشتری {code} سفارش {oid}".strip()
     if is_motaferaghe_card(item_id):
-        return f"اپ خرید متفرقه(بدون تسویه) عیار 740 کد مشتری {code} سفارش {oid}".strip()
+        ayar = motaferaghe_ayar if motaferaghe_ayar is not None else 740
+        ayar_text = f"{float(ayar):.3f}".rstrip("0").rstrip(".")
+        return f"اپ خرید متفرقه(بدون تسویه) عیار {ayar_text} کد مشتری {code} سفارش {oid}".strip()
     kind = "سکه" if is_coin else "طلا"
     return f"اپ {side_fa} {kind} کد مشتری {code} سفارش {oid}".strip()
 
@@ -2374,22 +2376,28 @@ def _order_quantity(order) -> float:
     return float(order.value) / price if price else 0.0
 
 
-def _gold_sanad_specs(order) -> tuple[float, float, int, int]:
+def _gold_sanad_specs(order, *, motaferaghe_ayar: float | None = None) -> tuple[float, float, int, int]:
     """vazn, ayar, is_abshode, mazaneh_is_gram for DoNewSanadBuySaleGOLD.
 
-    آبشده (default): vazn = app گرم ۱۸, ayar 750, is_abshode=1,
-    mazaneh per مثقال (mazaneh_is_gram=0).
+    Official DoNewSanadBuySaleGOLD (docs.tahesab.ir):
+      BuyOrSale_0_1: 0 = خرید, 1 = فروش
+      IsMotefaregheOrAbshode_0_1: 0 = متفرقه, 1 = آبشده
+      MazanehIsMesghalOrGeram_0_1: 0 = مظنه هر مثقال
+      Ayar is the piece purity. Tahesab converts that weight to 750.
 
-    فروش متفرقه: shop buy of 740-ayar scrap. Tahesab form is
-    خرید متفرقه(بدون تسویه): is_abshode=0, ayar=740, empty zaman_tasvie.
-    Vazn stays the physical grams. مبلغ کل stays گرم × قیمت گرم.
-    مظنه is مثقال ۱۷ (gram price × 4.39) with mazaneh_is_gram=0.
+    آبشده: vazn = گرم ۱۸, ayar 750, is_abshode=1.
+
+    خرید متفرقه(بدون تسویه): customer sell, so BuyOrSale=0 and
+    IsMotefaregheOrAbshode=0. Vazn stays the physical grams. Ayar is the
+    عیار set on میز کارشناس (740 or 745). Empty Zaman_Tasvie keeps it
+    بدون تسویه. مظنه is مثقال ۱۷.
     """
     from app.services.price_cards import is_motaferaghe_card
 
     qty = _order_quantity(order)
     if is_motaferaghe_card(getattr(order, "goldbridge_item_id", None)):
-        return qty, 740.0, 0, 0
+        ayar = 740.0 if motaferaghe_ayar is None else float(motaferaghe_ayar)
+        return qty, ayar, 0, 0
     return qty, 750.0, int(settings.TAHESAB_IS_ABSHODE), 0
 
 
@@ -2465,7 +2473,11 @@ def sync_accepted_order_to_tahesab(db: Session, order) -> str | None:
     factor_code = _factor_code_for_order(order.id)
     is_coin = order.amount_type.value == "count"
     # Full شرح: side / kind / customer code / order id (and special cards).
-    sharh = _order_sharh(order, user)
+    from app.services.motaferaghe_ayar import get_ayar
+    from app.services.price_cards import is_motaferaghe_card
+
+    scrap_ayar = get_ayar(db) if is_motaferaghe_card(getattr(order, "goldbridge_item_id", None)) else None
+    sharh = _order_sharh(order, user, motaferaghe_ayar=scrap_ayar)
 
     if is_coin:
         mazaneh_mesghal = order.mesghal17_price_at_submit
@@ -2489,7 +2501,9 @@ def sync_accepted_order_to_tahesab(db: Session, order) -> str | None:
             ref_id=order.id,
         )
     else:
-        vazn, ayar, is_abshode, mazaneh_is_gram = _gold_sanad_specs(order)
+        vazn, ayar, is_abshode, mazaneh_is_gram = _gold_sanad_specs(
+            order, motaferaghe_ayar=scrap_ayar
+        )
         if mazaneh_is_gram:
             mazaneh = _scale_amount(float(order.price_at_submit or 0))
         else:
