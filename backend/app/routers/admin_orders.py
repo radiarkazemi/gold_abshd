@@ -16,6 +16,7 @@ from app.services.orders import (
     order_to_dict,
     order_to_admin_out,
 )
+from app.services.expert_bot import allow_order_for_bot, is_enabled as expert_bot_enabled
 from app.services import tahesab
 
 logger = logging.getLogger(__name__)
@@ -45,6 +46,25 @@ async def list_orders(status: str | None = None, db: Session = Depends(get_db), 
 
     orders = query.order_by(Order.created_at.desc()).all()
     return [order_to_admin_out(db, o) for o in orders]
+
+
+@router.get("/bot-status")
+async def expert_bot_status(
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("orders")),
+):
+    return {"enabled": expert_bot_enabled(db)}
+
+
+@router.post("/{order_id}/bot-include", response_model=OrderOut)
+async def include_order_in_bot(
+    order_id: str,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("orders")),
+):
+    order = allow_order_for_bot(db, order_id)
+    await manager.broadcast_to_admins({"type": "order_updated", "order": order_to_dict(db, order)})
+    return order_to_admin_out(db, order)
 
 
 @router.post("/{order_id}/decide", response_model=OrderOut)

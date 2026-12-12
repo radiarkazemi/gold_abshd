@@ -253,6 +253,8 @@ class Order(Base):
     # Optional reject reason. Currently used for admin "رد به دلیل تغییر مظنه"
     # which sets reject_reason="price_change" while status stays "rejected".
     reject_reason = Column(String, nullable=True)
+    # Expert bot may count this pending order even though the quote moved.
+    bot_include = Column(Boolean, nullable=False, default=False)
 
     # Tahesab Factor_Code returned by DoNewSanadBuySale* on accept.
     tahesab_factor_code = Column(String, nullable=True, index=True)

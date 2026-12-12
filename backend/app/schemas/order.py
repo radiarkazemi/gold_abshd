@@ -26,6 +26,8 @@ class OrderOut(BaseModel):
     # "price_change" when admin rejected specifically because the market
     # moved - drives the customer "تلاش با مظنه جدید" UX. Null otherwise.
     reject_reason: Optional[str] = None
+    # Set when an admin taps تایید برای بات on a price-changed order.
+    bot_include: bool = False
     is_manual: bool = False
     has_receipt: bool = False
     pending_deadline_at: Optional[datetime] = None

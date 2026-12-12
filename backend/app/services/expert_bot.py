@@ -7,8 +7,8 @@ grams are announced as همپوشانی تهران. The bot never creates that T
 hedge and never rejects an order.
 
 A pending order whose live مثقال ۱۷ quote has moved (or cannot be read)
-is left on the desk. After a person accepts it, the next tick counts that
-weight in the overlap. Reject and رد مظنه stay manual.
+is left on the desk until someone taps تایید برای بات. That flag lets the
+next pass count it. Reject and رد مظنه stay manual.
 """
 import asyncio
 import json
@@ -303,7 +303,27 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
     )
 
 
+def allow_order_for_bot(db: Session, order_id: str) -> Order:
+    """Let the bot count a price-changed pending order in its net."""
+    from fastapi import HTTPException
+
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="سفارش پیدا نشد")
+    status = order.status.value if hasattr(order.status, "value") else order.status
+    if status != "pending":
+        raise HTTPException(status_code=400, detail="فقط سفارش در انتظار را می‌توان به ربات داد")
+    order.bot_include = True
+    order.updated_at = datetime.utcnow()
+    db.add(order)
+    db.commit()
+    db.refresh(order)
+    return order
+
+
 def _price_status(db: Session, order: Order) -> tuple[str, float | None]:
+    if getattr(order, "bot_include", False):
+        return "ok", _live_raw_price(db, order)
     submitted = order.mesghal17_raw_price_at_submit
     live = _live_raw_price(db, order)
     if submitted is None or live is None:

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { formatTehranTime } from "../utils/tehranTime";
-import { fetchOrders, decideOrder, openAdminSocket, getAdminToken, clearAdminToken, fetchReceiptBlobUrlAsAdmin, getAdminIdentity, refreshAdminSession, fetchPrice, fetchAdminKycPending } from "../api";
+import { fetchOrders, decideOrder, openAdminSocket, getAdminToken, clearAdminToken, fetchReceiptBlobUrlAsAdmin, getAdminIdentity, refreshAdminSession, fetchPrice, fetchAdminKycPending, fetchExpertBotEnabled, allowOrderForBot } from "../api";
+import BotPriceAllowButton from "../components/BotPriceAllowButton";
 import PendingCountdown from "../components/PendingCountdown";
 import AdminUsersTab from "./AdminUsersTab";
 import AdminLoginPage from "./AdminLoginPage";
@@ -98,6 +99,7 @@ function AdminPanel({ onLogout, identity }) {
   const [dateFrom, setDateFrom] = useState(todayIso());
   const [dateTo, setDateTo] = useState(todayIso());
   const [liveCards, setLiveCards] = useState([]);
+  const [botOn, setBotOn] = useState(false);
   const visibleOrders = orders.filter(shouldShowInOrdersTable);
   const dateFilteredOrders = visibleOrders.filter((o) => {
     const d = o.created_at.slice(0, 10);
@@ -133,6 +135,7 @@ function AdminPanel({ onLogout, identity }) {
     try {
       const data = await fetchOrders(currentFilter || undefined);
       setOrders(data);
+      fetchExpertBotEnabled().then(setBotOn).catch(() => {});
     } catch (e) {
       if (e.message === "ADMIN_SESSION_EXPIRED") {
         onLogout();
@@ -320,6 +323,18 @@ function AdminPanel({ onLogout, identity }) {
     return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
+
+  async function handleAllowBot(orderId) {
+    setBusyId(orderId);
+    try {
+      await allowOrderForBot(orderId);
+      await reload(filter);
+    } catch (e) {
+      alert(e.message || "تایید برای ربات ناموفق بود");
+    } finally {
+      setBusyId(null);
+    }
+  }
 
   async function handleDecision(orderId, status) {
     setBusyId(orderId);
@@ -533,13 +548,23 @@ function AdminPanel({ onLogout, identity }) {
                               >
                                 رد
                               </button>
-                              <button
-                                className="order-btn order-btn--reject-price"
-                                disabled={busyId === order.id}
-                                onClick={() => handleDecision(order.id, "rejected_price_change")}
-                              >
-                                رد به دلیل تغییر مظنه
-                              </button>
+                              <div className="order-price-actions">
+                                <button
+                                  className="order-btn order-btn--reject-price"
+                                  disabled={busyId === order.id}
+                                  onClick={() => handleDecision(order.id, "rejected_price_change")}
+                                >
+                                  رد به دلیل تغییر مظنه
+                                </button>
+                                <BotPriceAllowButton
+                                  order={order}
+                                  priceMove={priceMove}
+                                  botOn={botOn}
+                                  busy={busyId === order.id}
+                                  onAllow={handleAllowBot}
+                                  className="order-btn order-btn--bot"
+                                />
+                              </div>
                             </>
                           )}
                           {order.has_receipt && (
