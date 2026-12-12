@@ -43,6 +43,7 @@ from app.services import tahesab
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 _last_orphan_void_at: datetime | None = None
+_last_removed_asnad_pull: datetime | None = None
 
 
 def list_dealers(
@@ -149,12 +150,52 @@ def _accepted_today_orders(db: Session) -> list[Order]:
         db.query(Order)
         .filter(
             Order.status == OrderStatusEnum.accepted,
+            Order.tahesab_removed_at.is_(None),
             Order.updated_at >= start,
             Order.updated_at < end,
         )
         .order_by(Order.updated_at.desc())
         .all()
     )
+
+
+def _visible_hedges(hedges: list[ExpertHedge]) -> list[ExpertHedge]:
+    """Drop Tehran rows whose app order was deleted in Tahesab."""
+    kept = []
+    for hedge in hedges:
+        order = getattr(hedge, "order", None)
+        if order is not None and getattr(order, "tahesab_removed_at", None):
+            continue
+        kept.append(hedge)
+    return kept
+
+
+def _sync_orders_removed_in_tahesab(db: Session, user_ids: list[str]) -> None:
+    """Match today's app orders to جزئیات حساب and queue a fresh list."""
+    global _last_removed_asnad_pull
+    from app.models_db import User
+
+    ids = [uid for uid in dict.fromkeys(user_ids) if uid]
+    if not ids:
+        return
+    users = db.query(User).filter(User.id.in_(ids)).all()
+    changed = 0
+    for user in users:
+        changed += tahesab.mark_orders_missing_from_asnad(
+            db,
+            user,
+            tahesab.get_cached_asnad_rows(user),
+            asnad_at=getattr(user, "tahesab_asnad_at", None),
+        )
+    now = datetime.utcnow()
+    queued = 0
+    if _last_removed_asnad_pull is None or (now - _last_removed_asnad_pull).total_seconds() >= 90:
+        _last_removed_asnad_pull = now
+        for user in users:
+            if tahesab.request_asnad_refresh(db, user, force=False, max_age=60):
+                queued += 1
+    if changed or queued:
+        db.commit()
 
 
 def _hedges_today(db: Session) -> list[ExpertHedge]:
@@ -273,6 +314,13 @@ def _side_bucket(orders: list[dict]) -> dict:
 
 
 def get_desk(db: Session) -> dict:
+    try:
+        _sync_orders_removed_in_tahesab(
+            db, [o.user_id for o in _accepted_today_orders(db) if o.user_id]
+        )
+    except Exception:
+        logger.exception("[expert] reconcile orders removed in Tahesab failed")
+
     hedge_cache: dict[str, float] = {}
     pending = [_enrich_order(db, o, hedge_cache) for o in _pending_orders(db)]
     accepted = [_enrich_order(db, o, hedge_cache) for o in _accepted_today_orders(db)]
@@ -290,7 +338,7 @@ def get_desk(db: Session) -> dict:
     desk_buy_bucket = _side_bucket(accepted_buy)
     desk_sell_bucket = _side_bucket(accepted_sell)
 
-    hedges = _hedges_today(db)
+    hedges = _visible_hedges(_hedges_today(db))
     free_buy = sum(
         float(h.weight_gram18)
         for h in hedges
@@ -565,12 +613,19 @@ def get_day_report(db: Session, day: date) -> dict:
         db.query(Order)
         .filter(
             Order.status == OrderStatusEnum.accepted,
+            Order.tahesab_removed_at.is_(None),
             Order.updated_at >= start,
             Order.updated_at < end,
         )
         .order_by(Order.updated_at.desc())
         .all()
     )
+    try:
+        _sync_orders_removed_in_tahesab(db, [o.user_id for o in accepted if o.user_id])
+        accepted = [o for o in accepted if not getattr(o, "tahesab_removed_at", None)]
+    except Exception:
+        logger.exception("[expert] day-report reconcile failed")
+    hedges = _visible_hedges(hedges)
     hedge_cache: dict[str, float] = {}
     accepted_out = [_enrich_order(db, o, hedge_cache) for o in accepted]
     return {
