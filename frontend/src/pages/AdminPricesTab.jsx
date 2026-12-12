@@ -103,11 +103,13 @@ function syncMirroredCardQuotes(cards) {
   });
 }
 
-/** Prefer «خودمون» as the admin preview role; else first configured role. */
+/** The customer price on the desk matches the group most clients belong to. */
 function previewRoleCommission(card) {
   const rows = card.role_commissions || [];
   if (!rows.length) return null;
-  return rows.find((r) => r.role_name === "خودمون") || rows[0];
+  const withUsers = rows.filter((r) => Number(r.user_count) > 0);
+  const pool = withUsers.length ? withUsers : rows;
+  return [...pool].sort((a, b) => Number(b.user_count || 0) - Number(a.user_count || 0))[0];
 }
 
 /**
@@ -149,6 +151,7 @@ function adminDisplayQuotes(card) {
       buyLabel: null,
       sellLabel: "فروش مشتری · گرم ۱۸",
       unitNote: "پایه روزانه ÷ ۴٫۳۹",
+      roleName,
       single: true,
     };
   }
@@ -177,6 +180,7 @@ function adminDisplayQuotes(card) {
       buyLabel: "خرید مشتری · مثقال ۱۷",
       sellLabel: null,
       unitNote: `پایه روزانه + ${faMoney(NAGHD_KARTKHAN_MARKUP_TOMAN)}`,
+      roleName,
       single: true,
     };
   }
@@ -201,6 +205,7 @@ function adminDisplayQuotes(card) {
     buyLabel: "خرید مشتری",
     sellLabel: "فروش مشتری",
     unitNote: null,
+    roleName,
     single: false,
   };
 }
@@ -1501,7 +1506,9 @@ export default function AdminPricesTab() {
 
               {(quotes.buy != null || quotes.sell != null) && (
                 <>
-                  <div className="price-desk__pricelabel">قیمت مشتری</div>
+                  <div className="price-desk__pricelabel">
+                    قیمت مشتری{quotes.roleName ? ` · ${quotes.roleName}` : ""}
+                  </div>
                   <div className={`price-desk__customer ${quotes.single ? "is-single" : ""}`}>
                     {quotes.buy != null && (
                       <div>
@@ -1636,7 +1643,9 @@ export default function AdminPricesTab() {
                 </div>
                 {(dq.buy != null || dq.sell != null) && (
                   <>
-                    <div className="price-desk__pricelabel">قیمت مشتری</div>
+                    <div className="price-desk__pricelabel">
+                      قیمت مشتری{dq.roleName ? ` · ${dq.roleName}` : ""}
+                    </div>
                     <div className={`price-desk__two ${dq.single ? "is-single" : ""}`}>
                       {dq.buy != null && (
                         <div>
