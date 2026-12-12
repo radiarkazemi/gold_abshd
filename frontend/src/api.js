@@ -503,6 +503,23 @@ export async function decideOrder(orderId, status) {
   return res.json();
 }
 
+export async function setExpertBotEnabled(enabled) {
+  const res = await fetch(`${API_BASE}/api/admin/expert/bot`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({ enabled: Boolean(enabled) }),
+  });
+  if (res.status === 401 || res.status === 403) {
+    clearAdminToken();
+    throw new Error("ADMIN_SESSION_EXPIRED");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "تغییر وضعیت ربات ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function fetchExpertDesk() {
   const res = await fetch(`${API_BASE}/api/admin/expert/desk`, { headers: { ...adminAuthHeaders() } });
   if (res.status === 401 || res.status === 403) {

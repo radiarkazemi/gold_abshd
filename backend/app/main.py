@@ -152,6 +152,8 @@ async def startup_event():
         asyncio.create_task(tahesab_svc.catchup_worker_loop())
         if not tahesab_svc.is_bridge_mode():
             asyncio.create_task(tahesab_svc.outbox_worker_loop())
+    from app.services import expert_bot
+    asyncio.create_task(expert_bot.loop())
 
 
 async def price_broadcaster():
