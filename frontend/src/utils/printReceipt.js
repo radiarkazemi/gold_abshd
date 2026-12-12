@@ -299,6 +299,13 @@ export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gra
 </html>`;
 }
 
+/** Unit sits on the visual left of the digits inside an RTL report. */
+function unitAmount(text, unit) {
+  if (!text) return "";
+  if (!unit) return text;
+  return `<span class="amt"><span class="amt__u">${unit}</span><span class="amt__n">${text}</span></span>`;
+}
+
 function amountCell(value, digits, unit) {
   const n = Number(value) || 0;
   const eps = digits > 0 ? 1e-6 : 0.5;
@@ -306,7 +313,7 @@ function amountCell(value, digits, unit) {
   const text = digits > 0
     ? fa(Math.abs(n), { maximumFractionDigits: digits })
     : fa(Math.round(Math.abs(n)));
-  return unit ? `${unit} ${text}` : text;
+  return unitAmount(text, unit);
 }
 
 function balanceCell(value, digits, unit) {
@@ -318,7 +325,18 @@ function balanceCell(value, digits, unit) {
       ? fa(Math.abs(n), { maximumFractionDigits: digits })
       : fa(Math.round(Math.abs(n))));
   const signed = n < 0 ? `−${text}` : text;
-  return unit ? `${unit} ${signed}` : signed;
+  return unitAmount(signed, unit);
+}
+
+function summaryBalance(label, value, digits, unit) {
+  const n = Number(value) || 0;
+  const text = Math.abs(n) < 1e-9
+    ? fa(0)
+    : (digits > 0
+      ? fa(Math.abs(n), { maximumFractionDigits: digits })
+      : fa(Math.round(Math.abs(n))));
+  const status = Math.abs(n) < 1e-9 ? "— تسویه" : (n > 0 ? "بس" : "بد");
+  return `${label}: ${unitAmount(text, unit)} ${status}`;
 }
 
 function docWhen(doc) {
@@ -469,6 +487,7 @@ export function buildOrdersReceiptHtml(
   }
   td.explain { text-align: right; min-width: 140px; }
   td.num, td.date { font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .amt { display: inline-flex; direction: ltr; align-items: baseline; gap: 0.35em; white-space: nowrap; }
   td.date .time { color: #666; font-size: 8px; }
   td.bal { font-weight: 700; }
   tr:nth-child(even) td { background: #faf8f3; }
@@ -519,8 +538,8 @@ export function buildOrdersReceiptHtml(
     </table>
   </div>
   <p class="summary">
-    مانده نهایی طلا: گرم ${formatBedBes(goldBalance, { digits: 3 })}<br />
-    مانده نهایی نقد: تومان ${formatBedBes(cashBalance, { digits: 0 })}<br />
+    ${summaryBalance("مانده نهایی طلا", goldBalance, 3, "گرم")}<br />
+    ${summaryBalance("مانده نهایی نقد", cashBalance, 0, "تومان")}<br />
     تعداد اسناد: ${fa(sourceDocs.length)}
   </p>
   <p class="footer">این گزارش در تاریخ ${formatDate(new Date().toISOString())} صادر شده است.</p>
