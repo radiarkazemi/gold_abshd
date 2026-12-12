@@ -47,6 +47,9 @@ AGENT_ONLINE_GAP_SECONDS = 30 * 60
 ASNAD_STALE_SECONDS = 15 * 60
 # Softer age when the customer opens the report (shop may add docs in Tahesab).
 ASNAD_VIEW_STALE_SECONDS = 2 * 60
+# A list already in flight when the سند is saved can omit it. Only that
+# race waits. A pull started after the سند existed drops a missing row at once.
+ASNAD_REMOVE_LAG = timedelta(seconds=8)
 # Cancel bridge asnad jobs stuck pending/claimed so the UI cannot hang forever.
 ASNAD_JOB_STALE_SECONDS = 3 * 60
 MANDE_STALE_SECONDS = 5 * 60
@@ -435,7 +438,7 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
     return rows
 
 
-def apply_asnad_payload(db: Session, user, payload: Any) -> int:
+def apply_asnad_payload(db: Session, user, payload: Any, *, requested_at: datetime | None = None) -> int:
     """Replace the cached جزئیات حساب with this DoListAsnad result.
 
     The cache is the customer report. A سند removed in Tahesab is absent
@@ -451,6 +454,9 @@ def apply_asnad_payload(db: Session, user, payload: Any) -> int:
     rows = parse_asnad_rows(payload)
     user.tahesab_asnad_json = json.dumps(rows, ensure_ascii=False)
     user.tahesab_asnad_at = datetime.utcnow()
+    mark_orders_missing_from_asnad(
+        db, user, rows, asnad_at=user.tahesab_asnad_at, requested_at=requested_at
+    )
     db.add(user)
     if rows:
         last = rows[-1]
@@ -477,6 +483,131 @@ def get_cached_asnad_rows(user) -> list[dict[str, Any]]:
     except (TypeError, json.JSONDecodeError):
         return []
     return data if isinstance(data, list) else []
+
+
+def _asnad_identity_keys(rows: list[dict[str, Any]]) -> set[str]:
+    keys: set[str] = set()
+    for row in rows:
+        for raw in (row.get("factor_code"), row.get("id")):
+            text = str(raw or "").strip()
+            if text:
+                keys.add(text)
+                keys.add(text.upper())
+    return keys
+
+
+def order_present_in_asnad(order, rows: list[dict[str, Any]]) -> bool:
+    """True when this app order's سند is still in a DoListAsnad snapshot."""
+    keys = _asnad_identity_keys(rows)
+    if not keys:
+        return False
+    stored = str(getattr(order, "tahesab_factor_code", None) or "").strip()
+    candidates = []
+    if stored:
+        candidates.append(stored)
+    oid = str(getattr(order, "id", None) or "")
+    if oid:
+        candidates.append(_factor_code_for_order(oid))
+    return any(c in keys or c.upper() in keys for c in candidates)
+
+
+def mark_orders_missing_from_asnad(
+    db: Session,
+    user,
+    rows: list[dict[str, Any]],
+    *,
+    asnad_at: datetime | None,
+    requested_at: datetime | None = None,
+) -> int:
+    """Hide accepted app orders whose سند is gone from this customer's جزئیات حساب.
+
+    A pull that started after the سند was saved drops a missing row immediately.
+    A pull that was already running can omit a brand-new سند, so that one waits
+    ASNAD_REMOVE_LAG. The local balance row from accept is reversed once.
+    """
+    from app.models_db import BalanceTransaction, Order, OrderStatusEnum, TransactionReasonEnum
+
+    if asnad_at is None or getattr(user, "id", None) is None:
+        return 0
+    try:
+        orders = (
+            db.query(Order)
+            .filter(
+                Order.user_id == user.id,
+                Order.status == OrderStatusEnum.accepted,
+                Order.tahesab_factor_code.isnot(None),
+                Order.tahesab_sync_needed.is_(False),
+                Order.tahesab_removed_at.is_(None),
+            )
+            .all()
+        )
+    except Exception:
+        logger.exception("[tahesab] order reconcile query failed")
+        return 0
+    if not isinstance(orders, list):
+        return 0
+
+    removed = 0
+    now = datetime.utcnow()
+    for order in orders:
+        updated = getattr(order, "updated_at", None)
+        if updated is None:
+            continue
+        started_after_sanad = requested_at is not None and requested_at > updated
+        if not started_after_sanad and asnad_at < updated + ASNAD_REMOVE_LAG:
+            continue
+        if order_present_in_asnad(order, rows):
+            continue
+        order.tahesab_removed_at = now
+        db.add(order)
+        _reverse_accepted_order_balance(db, order, BalanceTransaction, TransactionReasonEnum)
+        removed += 1
+        logger.info(
+            "[tahesab] order %s dropped from میز کارشناس — سند %s is gone",
+            getattr(order, "id", "?"),
+            getattr(order, "tahesab_factor_code", ""),
+        )
+    return removed
+
+
+def _reverse_accepted_order_balance(db: Session, order, balance_model, reason_enum) -> None:
+    """Undo the accept ledger row once. Tahesab already dropped the سند."""
+    try:
+        rows = (
+            db.query(balance_model)
+            .filter(balance_model.related_order_id == order.id)
+            .all()
+        )
+    except Exception:
+        logger.exception("[tahesab] balance lookup failed for removed order %s", order.id)
+        return
+    if not isinstance(rows, list):
+        return
+    original = next(
+        (
+            row
+            for row in rows
+            if getattr(row, "reason", None) == reason_enum.order_accepted
+            or getattr(getattr(row, "reason", None), "value", None) == "order_accepted"
+        ),
+        None,
+    )
+    if original is None:
+        return
+    already = any("حذف سند ته‌حساب" in str(getattr(row, "note", "") or "") for row in rows)
+    if already:
+        return
+    db.add(
+        balance_model(
+            user_id=order.user_id,
+            gold_change=-float(original.gold_change or 0),
+            cash_change=-float(original.cash_change or 0),
+            reason=reason_enum.admin_adjustment,
+            note="حذف سند ته‌حساب — سفارش از میز کارشناس برداشته شد",
+            related_order_id=order.id,
+            goldbridge_item_id=getattr(original, "goldbridge_item_id", None),
+        )
+    )
 
 
 def asnad_job_pending(db: Session, user) -> bool:
@@ -2583,7 +2714,12 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
         if job.ref_id:
             user = db.query(User).filter(User.id == job.ref_id).first()
             if user:
-                apply_asnad_payload(db, user, result or {})
+                apply_asnad_payload(
+                    db,
+                    user,
+                    result or {},
+                    requested_at=getattr(job, "created_at", None),
+                )
         return
 
     if job.ref_type == ABSHODE_SELLERS_REF:

@@ -261,6 +261,8 @@ class Order(Base):
     # Durable outbox flag: True until Tahesab sanad is acked. Survives
     # backend restarts; catch-up worker retries until Windows is online.
     tahesab_sync_needed = Column(Boolean, nullable=False, default=False, index=True)
+    # Set when a later جزئیات حساب list no longer contains this order's سند.
+    tahesab_removed_at = Column(DateTime, nullable=True)
 
     @property
     def has_receipt(self) -> bool:

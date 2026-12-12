@@ -1429,6 +1429,107 @@ def test_apply_asnad_payload_drops_a_sanad_removed_in_tahesab():
     assert json.loads(user.tahesab_asnad_json) == []
 
 
+def test_mark_orders_missing_from_asnad_drops_a_deleted_app_order():
+    from app.models_db import OrderStatusEnum
+
+    class _Query:
+        def __init__(self, rows):
+            self.rows = rows
+
+        def filter(self, *args, **kwargs):
+            return self
+
+        def all(self):
+            return list(self.rows)
+
+    class _DB:
+        def __init__(self, orders, txns):
+            self.orders = orders
+            self.txns = txns
+            self.added = []
+
+        def query(self, model):
+            name = getattr(model, "__name__", "")
+            if name == "Order":
+                return _Query(self.orders)
+            return _Query(self.txns)
+
+        def add(self, obj):
+            self.added.append(obj)
+
+    order = SimpleNamespace(
+        id="abcd1234-0000-0000-0000-000000000001",
+        user_id="u1",
+        status=OrderStatusEnum.accepted,
+        tahesab_factor_code="GAKEEP",
+        tahesab_sync_needed=False,
+        tahesab_removed_at=None,
+        updated_at=datetime.utcnow() - timedelta(minutes=5),
+    )
+    original = SimpleNamespace(
+        reason="order_accepted",
+        gold_change=2.0,
+        cash_change=-1000.0,
+        note="accept",
+        goldbridge_item_id=None,
+        related_order_id=order.id,
+    )
+    user = SimpleNamespace(id="u1", user_code="1002")
+    db = _DB([order], [original])
+    rows = [{"id": "9", "factor_code": "OTHER"}]
+    n = tahesab.mark_orders_missing_from_asnad(
+        db, user, rows, asnad_at=datetime.utcnow()
+    )
+    assert n == 1
+    assert order.tahesab_removed_at is not None
+    reversal = next(obj for obj in db.added if getattr(obj, "note", "").startswith("حذف سند"))
+    assert reversal.gold_change == -2.0
+    assert reversal.cash_change == 1000.0
+
+    fresh = SimpleNamespace(
+        id="abcd1234-0000-0000-0000-000000000002",
+        user_id="u1",
+        status=OrderStatusEnum.accepted,
+        tahesab_factor_code="GANEW",
+        tahesab_sync_needed=False,
+        tahesab_removed_at=None,
+        updated_at=datetime.utcnow(),
+    )
+    db2 = _DB([fresh], [])
+    assert (
+        tahesab.mark_orders_missing_from_asnad(
+            db2, user, [], asnad_at=datetime.utcnow()
+        )
+        == 0
+    )
+    assert fresh.tahesab_removed_at is None
+
+    # A pull started after the سند was saved drops it without the 90s wait.
+    quick = SimpleNamespace(
+        id="abcd1234-0000-0000-0000-000000000003",
+        user_id="u1",
+        status=OrderStatusEnum.accepted,
+        tahesab_factor_code="GAQUICK",
+        tahesab_sync_needed=False,
+        tahesab_removed_at=None,
+        updated_at=datetime(2026, 12, 12, 12, 0, 0),
+    )
+    db3 = _DB([quick], [original])
+    assert (
+        tahesab.mark_orders_missing_from_asnad(
+            db3,
+            user,
+            [{"id": "1", "factor_code": "OTHER"}],
+            asnad_at=datetime(2026, 12, 12, 12, 0, 3),
+            requested_at=datetime(2026, 12, 12, 12, 0, 2),
+        )
+        == 1
+    )
+    assert quick.tahesab_removed_at is not None
+
+    assert tahesab.order_present_in_asnad(order, [{"id": "1", "factor_code": "GAKEEP"}])
+
+
 def test_parse_asnad_rows_unwraps_list_envelope():
     payload = [
         {
