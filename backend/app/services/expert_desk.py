@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, date, timezone
 from zoneinfo import ZoneInfo
 
 from fastapi import HTTPException
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session, joinedload
 
 logger = logging.getLogger(__name__)
@@ -122,14 +123,19 @@ def _tehran_today_bounds_utc_naive() -> tuple[datetime, datetime]:
 
 
 def _pending_orders(db: Session) -> list[Order]:
-    """Pending orders still inside the admin countdown window."""
+    """Pending orders still inside the countdown, plus ones handed to the bot."""
     now = datetime.utcnow()
     return (
         db.query(Order)
         .filter(
             Order.status == OrderStatusEnum.pending,
-            Order.pending_deadline_at.isnot(None),
-            Order.pending_deadline_at > now,
+            or_(
+                Order.bot_include.is_(True),
+                and_(
+                    Order.pending_deadline_at.isnot(None),
+                    Order.pending_deadline_at > now,
+                ),
+            ),
         )
         .order_by(Order.pending_deadline_at.asc())
         .all()

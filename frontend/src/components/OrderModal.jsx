@@ -363,6 +363,7 @@ export default function OrderModal({ card, side, onClose, onSubmit, submitting, 
   // while the order was already pending for admin.
   const activeOrder = liveOrder || result;
   const pendingRemaining = remainingFromOrder(activeOrder);
+  const heldForBot = Boolean(activeOrder?.status === "pending" && activeOrder?.bot_include);
   const pendingWindowOpen = Boolean(activeOrder?.status === "pending" && pendingRemaining > 0);
   const waitingLocked = Boolean(submitting || pendingWindowOpen);
 
@@ -390,7 +391,8 @@ export default function OrderModal({ card, side, onClose, onSubmit, submitting, 
     Boolean(result) &&
     activeOrder?.status === "pending" &&
     activeOrder?.pending_deadline_at &&
-    pendingRemaining <= 0;
+    pendingRemaining <= 0 &&
+    !heldForBot;
   const pendingExpiredPriceChanged =
     pendingExpiredUnanswered &&
     submitFinalPrice() != null &&

@@ -350,6 +350,11 @@ export default function AdminExpertTab({ refreshSignal }) {
 
   async function handleAllowBot(orderId) {
     setBusyId(orderId);
+    setDesk((prev) => {
+      if (!prev) return prev;
+      const mark = (rows) => (rows || []).map((o) => (o.id === orderId ? { ...o, bot_include: true } : o));
+      return { ...prev, buy_orders: mark(prev.buy_orders), sell_orders: mark(prev.sell_orders) };
+    });
     try {
       await allowOrderForBot(orderId);
       reload();

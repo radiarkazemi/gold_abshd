@@ -465,9 +465,16 @@ def retry_pending_order(db: Session, order_id: str, user_id: str) -> Order:
 
 
 def is_active_pending(order: Order, now: datetime | None = None) -> bool:
-    """True when a pending order is still inside its admin-visible window."""
-    if order.status != OrderStatusEnum.pending:
+    """True when a pending order is still inside its admin-visible window.
+
+    An order handed to the expert bot stays active after the countdown
+    so a lone deal is not dropped while the bot waits for the other side.
+    """
+    status = order.status.value if hasattr(order.status, "value") else order.status
+    if status != OrderStatusEnum.pending.value:
         return False
+    if getattr(order, "bot_include", False):
+        return True
     if not order.pending_deadline_at:
         return False
     return order.pending_deadline_at > (now or datetime.utcnow())

@@ -75,6 +75,7 @@ function todayIso() {
 
 function shouldShowInOrdersTable(order) {
   if (order.status !== "pending") return true;
+  if (order.bot_include) return true;
   return remainingFromOrder(order) > 0;
 }
 
@@ -326,6 +327,7 @@ function AdminPanel({ onLogout, identity }) {
 
   async function handleAllowBot(orderId) {
     setBusyId(orderId);
+    setOrders((list) => list.map((o) => (o.id === orderId ? { ...o, bot_include: true } : o)));
     try {
       await allowOrderForBot(orderId);
       await reload(filter);
