@@ -6,8 +6,8 @@ import {
   setPriceCardOrderable,
   setPriceCardOverride,
   setPriceCardManualPrice,
-  setMainDayPrice,
-  fetchMainDayPrice,
+  setMainCardSource,
+  fetchMainCardSource,
   setPriceCardRoleCommission,
   refreshRolesFromTahesab,
 } from "../api";
@@ -344,8 +344,8 @@ function PinIcon({ filled }) {
   );
 }
 
-function CardIcon({ card }) {
-  const isMain = isMainCashCard(card);
+function CardIcon({ card, mainId = MAIN_CASH_ITEM_ID }) {
+  const isMain = isMainCashCard(card, mainId);
   const isSpecial =
     Number(card.goldbridge_item_id) === SPECIAL_MOTAFEREGHE_ID
     || Number(card.goldbridge_item_id) === SPECIAL_NAGHD_KARTKHAN_ID;
@@ -807,12 +807,11 @@ export default function AdminPricesTab() {
   const [toast, setToast] = useState("");
   const [drawerCardId, setDrawerCardId] = useState(null);
   const [drawerTab, setDrawerTab] = useState("price");
-  const [dayPrice, setDayPrice] = useState(null);
-  const [dayOn, setDayOn] = useState(false);
-  const [dayBuy, setDayBuy] = useState("");
-  const [daySell, setDaySell] = useState("");
-  const [dayBusy, setDayBusy] = useState(false);
-  const dayDirtyRef = useRef(false);
+  const [mainChoice, setMainChoice] = useState(null);
+  const [mainOn, setMainOn] = useState(false);
+  const [mainItemId, setMainItemId] = useState("");
+  const [mainBusy, setMainBusy] = useState(false);
+  const mainDirtyRef = useRef(false);
   const busyIdRef = useRef(null);
   const fetchGenRef = useRef(0);
   const toastTimer = useRef(null);
@@ -830,16 +829,15 @@ export default function AdminPricesTab() {
   function reload({ force = false } = {}) {
     if (!force && busyIdRef.current != null) return;
     const gen = ++fetchGenRef.current;
-    Promise.all([fetchAdminPriceCards(), fetchMainDayPrice().catch(() => null)])
-      .then(([data, day]) => {
+    Promise.all([fetchAdminPriceCards(), fetchMainCardSource().catch(() => null)])
+      .then(([data, choice]) => {
         if (gen !== fetchGenRef.current) return;
         if (!force && busyIdRef.current != null) return;
         setCards(syncMirroredCardQuotes(data));
-        if (day && !dayDirtyRef.current) {
-          setDayPrice(day);
-          setDayOn(!!day.active);
-          setDayBuy(day.buy != null ? String(day.buy) : "");
-          setDaySell(day.sell != null ? String(day.sell) : "");
+        if (choice && !mainDirtyRef.current) {
+          setMainChoice(choice);
+          setMainOn(!!choice.active);
+          setMainItemId(choice.item_id != null ? String(choice.item_id) : "");
         }
         setError("");
         setLastFetched(new Date());
@@ -880,6 +878,10 @@ export default function AdminPricesTab() {
     };
   }, [drawerCardId]);
 
+  const activeMainId = mainChoice?.active && mainChoice.item_id
+    ? Number(mainChoice.item_id)
+    : MAIN_CASH_ITEM_ID;
+
   const drawerCard = useMemo(
     () => (cards || []).find((c) => Number(c.goldbridge_item_id) === Number(drawerCardId)) || null,
     [cards, drawerCardId]
@@ -898,12 +900,12 @@ export default function AdminPricesTab() {
       const hay = `${c.display_name || ""} ${sourceLabel(c)} ${c.goldbridge_item_id}`;
       return hay.includes(q);
     });
-    return sortPriceCards(matched);
-  }, [cards, filter, search]);
+    return sortPriceCards(matched, activeMainId);
+  }, [cards, filter, search, activeMainId]);
 
   const mainCashCard = useMemo(
-    () => (cards || []).find((c) => isMainCashCard(c)) || null,
-    [cards]
+    () => (cards || []).find((c) => isMainCashCard(c, activeMainId)) || null,
+    [cards, activeMainId]
   );
 
   const stats = useMemo(() => {
@@ -912,9 +914,9 @@ export default function AdminPricesTab() {
       total: list.length,
       visible: list.filter((c) => c.is_enabled).length,
       review: list.filter((c) => isBlocked(c) && !c.override_source_restriction).length,
-      pinned: list.filter((c) => isPinnedCard(c)).length,
+      pinned: list.filter((c) => isPinnedCard(c, activeMainId)).length,
     };
-  }, [cards]);
+  }, [cards, activeMainId]);
 
   async function toggleEnabled(card) {
     busyIdRef.current = card.goldbridge_item_id;
@@ -933,13 +935,13 @@ export default function AdminPricesTab() {
   }
 
   async function togglePin(card) {
-    if (isMainCashCard(card)) {
+    if (isMainCashCard(card, activeMainId)) {
       showToast("کارت اصلی روز همیشه اول فهرست است");
       return;
     }
     busyIdRef.current = card.goldbridge_item_id;
     setBusyId(card.goldbridge_item_id);
-    const pinned = isPinnedCard(card);
+    const pinned = isPinnedCard(card, activeMainId);
     const sortOrder = pinned ? unpinSortOrder(card) : nextPinSortOrder(cards || []);
     // Optimistic UI so the pin icon flips immediately.
     setCards((prev) =>
@@ -971,7 +973,7 @@ export default function AdminPricesTab() {
   }
 
   async function movePin(card, delta) {
-    const pins = sortPriceCards(cards).filter(isPinnedCard);
+    const pins = sortPriceCards(cards, activeMainId).filter((c) => isPinnedCard(c, activeMainId));
     const idx = pins.findIndex(
       (c) => Number(c.goldbridge_item_id) === Number(card.goldbridge_item_id),
     );
@@ -1173,13 +1175,13 @@ export default function AdminPricesTab() {
       </div>
 
       {mainCashCard && (
-        <div className={`price-desk__mainstrip ${dayOn ? "is-day" : ""}`}>
+        <div className={`price-desk__mainstrip ${mainOn ? "is-day" : ""}`}>
           <div className="price-desk__mainstrip-meta">
-            <strong>{mainCashCard.display_name || "کارت اصلی روز"}</strong>
+            <strong>{mainCashCard.display_name || mainCashCard.name || "کارت اصلی"}</strong>
             <span>
-              {dayPrice?.active
-                ? "قیمت امروز دستی است · فردا به منبع برمی‌گردد"
-                : `قیمت منبع آبشده · کارت اصلی (id:${MAIN_CASH_ITEM_ID})`}
+              {mainChoice?.active
+                ? "استثنای امروز · فردا به کارت منبع برمی‌گردد"
+                : "کارت منبع · اصلی روز"}
             </span>
           </div>
           <div className="price-desk__mainstrip-prices">
@@ -1202,85 +1204,90 @@ export default function AdminPricesTab() {
           <div className="price-desk__dayprice">
             <div className="price-desk__dayprice-row">
               <div>
-                <strong>روز غیرعادی</strong>
+                <strong>استثنای تعطیلی</strong>
                 <p>
-                  در روز عادی قیمت از منبع می‌آید. برای تعطیلی غیررسمی این را روشن کنید و قیمت اصلی روز را برای امروز وارد کنید. متفرقه و نقد کارتخوان هم از همین قیمت پیروی می‌کنند. فردا خودش به قیمت منبع برمی‌گردد.
+                  در روز عادی کارت اصلی همان کارت منبع است. اگر یک روز تعطیل غیررسمی باشد، کارت روز بعد را اصلی کنید. مثلاً شنبه که یکشنبه تعطیل است، کارت دوشنبه اصلی می‌شود. متفرقه و نقد کارتخوان از همین کارت پیروی می‌کنند. فردا خودش به کارت منبع برمی‌گردد.
                 </p>
               </div>
               <Switch
-                on={dayOn}
-                disabled={dayBusy}
-                label="روز غیرعادی"
+                on={mainOn}
+                disabled={mainBusy}
+                label="استثنای تعطیلی"
                 onClick={() => {
-                  const next = !dayOn;
-                  setDayOn(next);
-                  dayDirtyRef.current = true;
+                  const next = !mainOn;
+                  setMainOn(next);
+                  mainDirtyRef.current = true;
                   if (!next) {
-                    setDayBusy(true);
-                    setMainDayPrice({ enabled: false, buy: dayBuy, sell: daySell })
+                    setMainBusy(true);
+                    setMainCardSource({ enabled: false, itemId: null })
                       .then((saved) => {
-                        dayDirtyRef.current = false;
-                        setDayPrice(saved);
-                        setDayOn(!!saved.active);
+                        mainDirtyRef.current = false;
+                        setMainChoice(saved);
+                        setMainOn(!!saved.active);
+                        setMainItemId("");
                         reload({ force: true });
-                        showToast("قیمت اصلی روز به منبع برگشت");
+                        showToast("کارت اصلی به منبع برگشت");
                       })
                       .catch((e) => {
-                        setDayOn(true);
-                        alert(e.message || "برگشت به قیمت منبع ناموفق بود");
+                        setMainOn(true);
+                        alert(e.message || "برگشت به کارت منبع ناموفق بود");
                       })
-                      .finally(() => setDayBusy(false));
+                      .finally(() => setMainBusy(false));
                   }
                 }}
               />
             </div>
-            {dayOn && (
+            {mainOn && (
               <>
-                <div className="price-desk__dayfields">
-                  <div className="price-desk__field">
-                    <label>خرید امروز (مثقال)</label>
-                    <FormattedNumberInput
-                      value={dayBuy}
-                      disabled={dayBusy}
-                      onChange={(raw) => {
-                        dayDirtyRef.current = true;
-                        setDayBuy(raw);
-                      }}
-                      placeholder="مثلاً ۳۴۵۰۰۰۰۰"
-                    />
-                  </div>
-                  <div className="price-desk__field">
-                    <label>فروش امروز (مثقال)</label>
-                    <FormattedNumberInput
-                      value={daySell}
-                      disabled={dayBusy}
-                      onChange={(raw) => {
-                        dayDirtyRef.current = true;
-                        setDaySell(raw);
-                      }}
-                      placeholder="مثلاً ۳۴۴۰۰۰۰۰"
-                    />
-                  </div>
-                </div>
+                <label className="price-desk__field">
+                  <span>کارت اصلی امروز</span>
+                  <select
+                    value={mainItemId}
+                    disabled={mainBusy}
+                    onChange={(e) => {
+                      mainDirtyRef.current = true;
+                      setMainItemId(e.target.value);
+                    }}
+                  >
+                    <option value="">انتخاب کارت روز</option>
+                    {(cards || [])
+                      .filter((c) => {
+                        const id = Number(c.goldbridge_item_id);
+                        if (
+                          id === MAIN_CASH_ITEM_ID
+                          || id === SPECIAL_MOTAFEREGHE_ID
+                          || id === SPECIAL_NAGHD_KARTKHAN_ID
+                        ) return false;
+                        const name = `${c.name || ""} ${c.display_name || ""}`;
+                        return name.includes("نقدی");
+                      })
+                      .map((c) => (
+                        <option key={c.goldbridge_item_id} value={String(c.goldbridge_item_id)}>
+                          {c.display_name || c.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
                 <button
                   type="button"
                   className="price-desk__btn price-desk__btn--gold"
-                  disabled={dayBusy}
+                  disabled={mainBusy || !mainItemId}
                   onClick={() => {
-                    setDayBusy(true);
-                    setMainDayPrice({ enabled: true, buy: dayBuy, sell: daySell })
+                    setMainBusy(true);
+                    setMainCardSource({ enabled: true, itemId: mainItemId })
                       .then((saved) => {
-                        dayDirtyRef.current = false;
-                        setDayPrice(saved);
-                        setDayOn(!!saved.active);
+                        mainDirtyRef.current = false;
+                        setMainChoice(saved);
+                        setMainOn(!!saved.active);
+                        setMainItemId(saved.item_id != null ? String(saved.item_id) : "");
                         reload({ force: true });
-                        showToast("قیمت اصلی روز برای امروز ذخیره شد");
+                        showToast("کارت اصلی امروز عوض شد");
                       })
-                      .catch((e) => alert(e.message || "ذخیره قیمت روز غیرعادی ناموفق بود"))
-                      .finally(() => setDayBusy(false));
+                      .catch((e) => alert(e.message || "ذخیره کارت اصلی ناموفق بود"))
+                      .finally(() => setMainBusy(false));
                   }}
                 >
-                  ذخیره قیمت امروز
+                  این کارت اصلی شود
                 </button>
               </>
             )}
@@ -1402,15 +1409,15 @@ export default function AdminPricesTab() {
       <div className={`price-desk__grid ${view === "compact" ? "is-compact" : ""}`}>
         {filtered.length === 0 && <div className="price-desk__empty">قیمتی با این مشخصات پیدا نشد.</div>}
         {filtered.map((c) => {
-          const pinRank = sortPriceCards(cards).filter(isPinnedCard).findIndex(
+          const pinRank = sortPriceCards(cards, activeMainId).filter((row) => isPinnedCard(row, activeMainId)).findIndex(
             (p) => Number(p.goldbridge_item_id) === Number(c.goldbridge_item_id),
           );
           const busy = busyId === c.goldbridge_item_id;
           const badge = statusBadge(c);
           const blocked = isBlocked(c) && !c.override_source_restriction;
           const quotes = adminDisplayQuotes(c);
-          const pinned = isPinnedCard(c);
-          const isMain = isMainCashCard(c);
+          const pinned = isPinnedCard(c, activeMainId);
+          const isMain = isMainCashCard(c, activeMainId);
           const isSpecial =
             Number(c.goldbridge_item_id) === SPECIAL_MOTAFEREGHE_ID
             || Number(c.goldbridge_item_id) === SPECIAL_NAGHD_KARTKHAN_ID;
@@ -1444,7 +1451,7 @@ export default function AdminPricesTab() {
                           </button>
                           <button
                             type="button"
-                            disabled={busy || pinRank < 0 || pinRank >= sortPriceCards(cards).filter(isPinnedCard).length - 1}
+                            disabled={busy || pinRank < 0 || pinRank >= sortPriceCards(cards, activeMainId).filter((row) => isPinnedCard(row, activeMainId)).length - 1}
                             aria-label={`پایین بردن پین ${c.display_name}`}
                             title="پین پایین‌تر"
                             onClick={() => movePin(c, 1)}
@@ -1466,7 +1473,7 @@ export default function AdminPricesTab() {
                       </button>
                     </>
                   )}
-                  <CardIcon card={c} />
+                  <CardIcon card={c} mainId={activeMainId} />
                 </div>
               </div>
 

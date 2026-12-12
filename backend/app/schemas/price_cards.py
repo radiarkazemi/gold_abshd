@@ -47,17 +47,16 @@ class SetCardOverrideIn(BaseModel):
     override_source_restriction: bool
 
 
-class MainDayPriceIn(BaseModel):
+class MainCardSourceIn(BaseModel):
     enabled: bool
-    buy: float | None = None
-    sell: float | None = None
+    item_id: int | None = None
 
 
-class MainDayPriceOut(BaseModel):
+class MainCardSourceOut(BaseModel):
     active: bool
     date: str
-    buy: float | None = None
-    sell: float | None = None
+    item_id: int | None = None
+    default_item_id: int = 900000
 
 
 class SetCardManualPriceIn(BaseModel):

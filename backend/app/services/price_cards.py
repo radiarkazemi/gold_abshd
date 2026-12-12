@@ -68,10 +68,10 @@ _lock = asyncio.Lock()
 # Admin-typed manuals, keyed by goldbridge_item_id. Same idea as _latest_items:
 # WS / mirrored cards read this instead of waiting on Postgres.
 _manual_quotes: dict[int, dict] = {}
-# Today's اصلی روز override for unofficial holidays. None = live source.
+# Which day's نقدی card is اصلی روز. Empty = goldbridge's own 900000.
 # Applied only when enabled and `date` is today's Asia/Tehran calendar day.
-DAY_OVERRIDE_KEY = "main_day_price_override"
-_day_override: dict | None = None
+MAIN_CARD_KEY = "main_card_source"
+_main_card_choice: dict | None = None
 # Snapshot of PriceCard config for the 0.25s broadcast loop (no DB on hot path).
 _card_config_cache: list | None = None
 # After متفرقه / نقد کارتخوان rows exist and match spec, skip ensure() entirely.
@@ -623,98 +623,99 @@ def _tehran_today() -> str:
     return datetime.now(ZoneInfo("Asia/Tehran")).date().isoformat()
 
 
-def _active_day_prices(item_id: int | None) -> tuple[float, float] | None:
-    """Buy/sell typed for اصلی روز, only while that Tehran day is still today."""
-    if item_id is None or int(item_id) != DEFAULT_PRICE_SOURCE_ITEM_ID:
-        return None
-    ov = _day_override or {}
+def _effective_main_source_id() -> int:
+    """Item whose quote is اصلی روز. Default is goldbridge's own main card."""
+    ov = _main_card_choice or {}
     if not ov.get("enabled") or ov.get("date") != _tehran_today():
-        return None
+        return DEFAULT_PRICE_SOURCE_ITEM_ID
     try:
-        buy = float(ov["buy"])
-        sell = float(ov["sell"])
+        item_id = int(ov["item_id"])
     except (KeyError, TypeError, ValueError):
-        return None
-    if buy <= 0 or sell <= 0:
-        return None
-    return buy, sell
+        return DEFAULT_PRICE_SOURCE_ITEM_ID
+    if item_id <= 0 or item_id == DEFAULT_PRICE_SOURCE_ITEM_ID:
+        return DEFAULT_PRICE_SOURCE_ITEM_ID
+    if item_id in (SPECIAL_CARD_MOTAFEREGHE_ID, SPECIAL_CARD_NAGHD_KARTKHAN_ID):
+        return DEFAULT_PRICE_SOURCE_ITEM_ID
+    return item_id
 
 
-def load_main_day_price(db: Session) -> None:
-    """Read the holiday override into memory. Safe to call on startup."""
-    global _day_override
+def _public_source_id(stored) -> int | None:
+    if not stored:
+        return None
+    return _redirect_default_source(int(stored))
+
+
+def _redirect_default_source(source_id: int) -> int:
+    if int(source_id) != DEFAULT_PRICE_SOURCE_ITEM_ID:
+        return int(source_id)
+    return _effective_main_source_id()
+
+
+def load_main_card_source(db: Session) -> None:
+    """Read today's main-card choice into memory. Safe to call on startup."""
+    global _main_card_choice
     from app.models_db import AppSetting
 
-    row = db.query(AppSetting).filter(AppSetting.key == DAY_OVERRIDE_KEY).first()
+    row = db.query(AppSetting).filter(AppSetting.key == MAIN_CARD_KEY).first()
     if not row or not (row.value or "").strip():
-        _day_override = None
+        _main_card_choice = None
         return
     try:
         parsed = json.loads(row.value)
     except json.JSONDecodeError:
-        _day_override = None
+        _main_card_choice = None
         return
-    _day_override = parsed if isinstance(parsed, dict) else None
+    _main_card_choice = parsed if isinstance(parsed, dict) else None
 
 
-def main_day_price_state() -> dict:
-    ov = _day_override or {}
-    prices = _active_day_prices(DEFAULT_PRICE_SOURCE_ITEM_ID)
+def main_card_source_state() -> dict:
+    item_id = _effective_main_source_id()
+    active = item_id != DEFAULT_PRICE_SOURCE_ITEM_ID
     return {
-        "active": prices is not None,
+        "active": active,
         "date": _tehran_today(),
-        "buy": ov.get("buy"),
-        "sell": ov.get("sell"),
+        "item_id": item_id if active else None,
+        "default_item_id": DEFAULT_PRICE_SOURCE_ITEM_ID,
     }
 
 
-def set_main_day_price(
-    db: Session,
-    enabled: bool,
-    buy: float | None,
-    sell: float | None,
-) -> dict:
-    """Turn today's اصلی روز price on or back to the live source.
+def set_main_card_source(db: Session, enabled: bool, item_id: int | None) -> dict:
+    """Point اصلی روز at another day's card, or back at goldbridge's own.
 
-    The flag is stored with today's Tehran date. After midnight it stops
-    applying on its own, so a normal day uses the source again.
+    Stored with today's Tehran date. After midnight the choice stops and
+    the main card is 900000 again.
     """
-    global _day_override
+    global _main_card_choice
     from app.models_db import AppSetting
 
+    chosen = None
     if enabled:
-        if buy is None or sell is None or float(buy) <= 0 or float(sell) <= 0:
-            raise ValueError("برای روز غیرعادی هر دو قیمت خرید و فروش لازم است")
-        buy_f = float(buy)
-        sell_f = float(sell)
-    else:
-        prev = _day_override or {}
-        buy_f = float(buy) if buy not in (None, "") else prev.get("buy")
-        sell_f = float(sell) if sell not in (None, "") else prev.get("sell")
+        if item_id is None:
+            raise ValueError("کارت روز را انتخاب کنید")
+        chosen = int(item_id)
+        if chosen == DEFAULT_PRICE_SOURCE_ITEM_ID:
+            raise ValueError("کارت منبع همین کارت اصلی عادی است")
+        if chosen in (SPECIAL_CARD_MOTAFEREGHE_ID, SPECIAL_CARD_NAGHD_KARTKHAN_ID):
+            raise ValueError("متفرقه و نقد کارتخوان نمی‌توانند کارت اصلی باشند")
+        if chosen not in _latest_items:
+            raise ValueError("این کارت در منبع قیمت پیدا نشد")
     payload = {
         "enabled": bool(enabled),
         "date": _tehran_today(),
-        "buy": buy_f,
-        "sell": sell_f,
+        "item_id": chosen,
     }
     raw = json.dumps(payload)
     now = datetime.utcnow()
-    row = db.query(AppSetting).filter(AppSetting.key == DAY_OVERRIDE_KEY).first()
+    row = db.query(AppSetting).filter(AppSetting.key == MAIN_CARD_KEY).first()
     if row:
         row.value = raw
         row.updated_at = now
     else:
-        db.add(AppSetting(key=DAY_OVERRIDE_KEY, value=raw, updated_at=now))
+        db.add(AppSetting(key=MAIN_CARD_KEY, value=raw, updated_at=now))
     db.commit()
-    _day_override = payload
-    if enabled:
-        mark_item_price_changed(DEFAULT_PRICE_SOURCE_ITEM_ID, _now_iso())
-    else:
-        live = _latest_items.get(DEFAULT_PRICE_SOURCE_ITEM_ID)
-        src_ts = _normalize_source_ts((live or {}).get("last_update_time"))
-        if src_ts:
-            mark_item_price_changed(DEFAULT_PRICE_SOURCE_ITEM_ID, src_ts)
-    return main_day_price_state()
+    _main_card_choice = payload
+    mark_item_price_changed(_effective_main_source_id(), _now_iso())
+    return main_card_source_state()
 
 
 def _mirror_base_buy(
@@ -736,9 +737,11 @@ def _mirror_base_buy(
         sid = getattr(src_card, "goldbridge_item_id", None)
     if sid is None:
         sid = DEFAULT_PRICE_SOURCE_ITEM_ID
-    day = _active_day_prices(sid)
-    if day is not None:
-        return day[0], "day_override"
+    sid = _redirect_default_source(int(sid))
+    if src_card is not None and int(getattr(src_card, "goldbridge_item_id", 0) or 0) != int(sid):
+        src_card = None
+    if source_live is not None and int(source_live.get("goldbridge_item_id") or sid) != int(sid):
+        source_live = _latest_items.get(int(sid))
     cached = _manual_quote_for(sid)
     if cached is not None:
         if cached.get("use_manual") and cached.get("buy") is not None:
@@ -759,30 +762,6 @@ def _live_or_manual_item(card, live_item: dict | None, *, buy_only_ok: bool = Fa
     typed numbers are not a silent fallback.
     """
     card_id = getattr(card, "goldbridge_item_id", None) if card else None
-    day = _active_day_prices(card_id)
-    if day is not None:
-        buy, sell = day
-        base = dict(live_item) if live_item else {
-            "goldbridge_item_id": card.goldbridge_item_id,
-            "name": card.display_name or f"#{card.goldbridge_item_id}",
-            "type": GOLD_ITEM_TYPE,
-            "ayar": None,
-            "item_weight": None,
-            "allow_buy": True,
-            "allow_sell": True,
-            "active": True,
-        }
-        base["goldbridge_item_id"] = card.goldbridge_item_id
-        if card.display_name:
-            base["name"] = card.display_name
-        base["buy"] = buy
-        base["sell"] = sell
-        base["price_source"] = "day_override"
-        base["allow_buy"] = True
-        base["allow_sell"] = True
-        base["active"] = True
-        return base
-
     cached = _manual_quote_for(card_id) if card else None
     manual_buy = cached.get("buy") if cached and cached.get("buy") is not None else (card.manual_buy if card else None)
     manual_sell = cached.get("sell") if cached and cached.get("sell") is not None else (card.manual_sell if card else None)
@@ -838,7 +817,8 @@ def _apply_mirrored_structure(card, source_resolved: dict) -> dict:
     if card.display_name:
         out["name"] = card.display_name
     out["price_source"] = "mirrored"
-    out["mirrored_from"] = int(card.price_source_item_id)
+    mirrored_from = source_resolved.get("goldbridge_item_id") or card.price_source_item_id
+    out["mirrored_from"] = int(mirrored_from)
     out["mirrored_source_mode"] = source_resolved.get("price_source") or "live"
     out["allow_buy"] = True
     out["allow_sell"] = True
@@ -886,11 +866,15 @@ def resolve_effective_item(
     """
     source_id = getattr(card, "price_source_item_id", None) if card else None
     if source_id:
+        source_id = _redirect_default_source(int(source_id))
         source_live = _latest_items.get(int(source_id))
-        if source_card is not None:
-            src_card = _snapshot_price_card(source_card)
-        elif _manual_quote_for(int(source_id)) is not None:
-            # Fresh typed manuals are already in memory — skip a Postgres round-trip.
+        passed = source_card
+        if passed is not None and int(getattr(passed, "goldbridge_item_id", 0) or 0) != int(source_id):
+            passed = None
+        if passed is not None:
+            src_card = _snapshot_price_card(passed)
+        elif _manual_quote_for(int(source_id)) is not None or source_live is not None:
+            # Live quote or a fresh typed manual is already in memory.
             src_card = None
         else:
             src_card = _get_price_card_row(int(source_id), db)
@@ -1023,7 +1007,7 @@ def list_admin_cards(db: Session) -> list[dict]:
             "use_manual_price": bool(card.use_manual_price) if card else False,
             "manual_buy": card.manual_buy if card else None,
             "manual_sell": card.manual_sell if card else None,
-            "price_source_item_id": card.price_source_item_id if card else None,
+            "price_source_item_id": _public_source_id(card.price_source_item_id) if card else None,
             "price_label_mode": card.price_label_mode if card else None,
             "live_buy": item.get("buy"),
             "live_sell": item.get("sell"),
@@ -1067,7 +1051,7 @@ def list_admin_cards(db: Session) -> list[dict]:
                 "use_manual_price": bool(card.use_manual_price),
                 "manual_buy": card.manual_buy,
                 "manual_sell": card.manual_sell,
-                "price_source_item_id": card.price_source_item_id,
+                "price_source_item_id": _public_source_id(card.price_source_item_id),
                 "price_label_mode": card.price_label_mode,
                 "price_source": "unavailable",
                 "mirrored_source_mode": None,
@@ -1096,7 +1080,7 @@ def list_admin_cards(db: Session) -> list[dict]:
             "use_manual_price": bool(card.use_manual_price),
             "manual_buy": card.manual_buy,
             "manual_sell": card.manual_sell,
-            "price_source_item_id": card.price_source_item_id,
+            "price_source_item_id": _public_source_id(card.price_source_item_id),
             "price_label_mode": card.price_label_mode,
             "price_source": effective.get("price_source", "mirrored"),
             "mirrored_source_mode": effective.get("mirrored_source_mode"),
@@ -1394,6 +1378,8 @@ def get_enabled_cards_for_broadcast(db: Session | None = None) -> list[dict]:
         # Live cards: goldbridge last_update_time. Manual / mirrored-manual:
         # the admin-save stamp on the source item (id:1 for متفرقه / نقد کارتخوان).
         source_id = card.price_source_item_id or card.goldbridge_item_id
+        if source_id:
+            source_id = _redirect_default_source(int(source_id))
         card_updated_at = item_price_changed_at(source_id)
         if item.get("price_source") in ("manual", "day_override") or item.get("mirrored_source_mode") in (
             "manual",
@@ -1408,7 +1394,7 @@ def get_enabled_cards_for_broadcast(db: Session | None = None) -> list[dict]:
             "type": item.get("type", GOLD_ITEM_TYPE),
             "unit": "count" if item.get("type") == COIN_ITEM_TYPE else "gram18",
             "item_weight": item.get("item_weight"),
-            "is_primary": i == 0,
+            "is_primary": int(card.goldbridge_item_id) == _effective_main_source_id(),
             "orderable_buy": buy_ok,
             "orderable_sell": sell_ok,
             "buy_price": buy,
@@ -1417,8 +1403,13 @@ def get_enabled_cards_for_broadcast(db: Session | None = None) -> list[dict]:
             "gram18_sell_price": gram18_sell,
             "price_source": item.get("price_source", "live"),
             "price_label_mode": card.price_label_mode,
-            "price_source_item_id": card.price_source_item_id,
+            "price_source_item_id": (
+                _redirect_default_source(int(card.price_source_item_id))
+                if card.price_source_item_id else None
+            ),
             "pricing_mode": pricing_mode,
             "updated_at": card_updated_at,
         })
+    if result and not any(row["is_primary"] for row in result):
+        result[0]["is_primary"] = True
     return result

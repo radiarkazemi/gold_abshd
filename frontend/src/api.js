@@ -709,27 +709,26 @@ export async function setPriceCardOrderable(goldbridgeItemId, orderableBuy, orde
   return res.json();
 }
 
-export async function fetchMainDayPrice() {
-  const res = await fetch(`${API_BASE}/api/admin/price-cards/main-day-price`, {
+export async function fetchMainCardSource() {
+  const res = await fetch(`${API_BASE}/api/admin/price-cards/main-card`, {
     headers: { ...adminAuthHeaders() },
   });
-  if (!res.ok) throw new Error("Failed to fetch main day price");
+  if (!res.ok) throw new Error("Failed to fetch main card");
   return res.json();
 }
 
-export async function setMainDayPrice({ enabled, buy, sell }) {
-  const res = await fetch(`${API_BASE}/api/admin/price-cards/main-day-price`, {
+export async function setMainCardSource({ enabled, itemId }) {
+  const res = await fetch(`${API_BASE}/api/admin/price-cards/main-card`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
     body: JSON.stringify({
       enabled: !!enabled,
-      buy: buy == null || buy === "" ? null : Number(buy),
-      sell: sell == null || sell === "" ? null : Number(sell),
+      item_id: itemId == null || itemId === "" ? null : Number(itemId),
     }),
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || "ذخیره قیمت روز غیرعادی ناموفق بود");
+    throw new Error(err.detail || "ذخیره کارت اصلی ناموفق بود");
   }
   return res.json();
 }
