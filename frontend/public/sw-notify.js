@@ -226,6 +226,21 @@ self.addEventListener("push", (event) => {
 
   event.waitUntil(
     (async () => {
+      // Show the banner first. Waiting on open tabs before this made the
+      // alert feel late when a client was frozen.
+      const shown = showAdminNotification(payload.title || "آبشده قصر طلا", {
+        body: payload.body || "اعلان جدید از پنل مدیریت",
+        tag: payload.tag || `${kind}-audible-${Date.now()}`,
+        icon: payload.icon || "/gt-icon-192.png",
+        badge: payload.badge || "/gt-icon-192.png",
+        image: payload.image || payload.icon || "/gt-icon-192.png",
+        vibrate: payload.vibrate,
+        data: { ...(payload.data || {}), type: kind, url: ADMIN_PATH },
+        silent: false,
+        sound: soundPath,
+        requireInteraction: true,
+        renotify: true,
+      });
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
       for (const client of clients) {
         try {
@@ -240,26 +255,7 @@ self.addEventListener("push", (event) => {
           /* ignore */
         }
       }
-
-      // Always show a non-silent OS notification. Android in-page Audio is
-      // often blocked, so skipping the OS banner while focused left only a
-      // mute in-app card. Focused clients still play the custom WAV too.
-      // Previously we set silent=true whenever any (frozen) client existed;
-      // Android then showed a mute banner and the suspended page never played
-      // the custom WAV — alerts felt "very late" until the user unlocked.
-      await showAdminNotification(payload.title || "آبشده قصر طلا", {
-        body: payload.body || "اعلان جدید از پنل مدیریت",
-        tag: payload.tag || `${kind}-audible-${Date.now()}`,
-        icon: payload.icon || "/gt-icon-192.png",
-        badge: payload.badge || "/gt-icon-192.png",
-        image: payload.image || payload.icon || "/gt-icon-192.png",
-        vibrate: payload.vibrate,
-        data: { ...(payload.data || {}), type: kind, url: ADMIN_PATH },
-        silent: false,
-        sound: soundPath,
-        requireInteraction: true,
-        renotify: true,
-      });
+      await shown;
     })()
   );
 });
