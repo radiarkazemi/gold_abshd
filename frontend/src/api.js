@@ -709,6 +709,31 @@ export async function setPriceCardOrderable(goldbridgeItemId, orderableBuy, orde
   return res.json();
 }
 
+export async function fetchMainDayPrice() {
+  const res = await fetch(`${API_BASE}/api/admin/price-cards/main-day-price`, {
+    headers: { ...adminAuthHeaders() },
+  });
+  if (!res.ok) throw new Error("Failed to fetch main day price");
+  return res.json();
+}
+
+export async function setMainDayPrice({ enabled, buy, sell }) {
+  const res = await fetch(`${API_BASE}/api/admin/price-cards/main-day-price`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({
+      enabled: !!enabled,
+      buy: buy == null || buy === "" ? null : Number(buy),
+      sell: sell == null || sell === "" ? null : Number(sell),
+    }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "ذخیره قیمت روز غیرعادی ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function setPriceCardManualPrice(goldbridgeItemId, { useManualPrice, manualBuy, manualSell }) {
   const res = await fetch(`${API_BASE}/api/admin/price-cards/${goldbridgeItemId}/manual-price`, {
     method: "PUT",

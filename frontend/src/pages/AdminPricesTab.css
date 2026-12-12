@@ -162,6 +162,49 @@
   color: var(--pd-sell);
 }
 
+.price-desk__mainstrip.is-day {
+  border-color: var(--gold);
+}
+
+.price-desk__dayprice {
+  flex: 1 1 100%;
+  display: grid;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid color-mix(in srgb, var(--gold) 28%, var(--pd-line));
+}
+
+.price-desk__dayprice-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.price-desk__dayprice-row strong {
+  display: block;
+  font-size: 13px;
+  margin-bottom: 2px;
+}
+
+.price-desk__dayprice-row p {
+  margin: 0;
+  max-width: 52rem;
+  color: var(--pd-muted);
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+.price-desk__dayfields {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.price-desk__dayfields .price-desk__field {
+  flex: 1 1 160px;
+}
+
 /* Beat `.price-desk button { border/background/color }` reset (0,1,1) */
 .price-desk button.price-desk__btn {
   border: 1px solid var(--pd-line);

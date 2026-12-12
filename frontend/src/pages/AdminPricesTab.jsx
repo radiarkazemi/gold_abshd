@@ -6,6 +6,8 @@ import {
   setPriceCardOrderable,
   setPriceCardOverride,
   setPriceCardManualPrice,
+  setMainDayPrice,
+  fetchMainDayPrice,
   setPriceCardRoleCommission,
   refreshRolesFromTahesab,
 } from "../api";
@@ -51,10 +53,16 @@ function quoteStatus(card) {
     return { kind: "unavailable", label: "ناموجود" };
   }
   if (isMirrored) {
+    if (card.mirrored_source_mode === "day_override") {
+      return { kind: "manual", label: `روز غیرعادی (از id:${srcId})` };
+    }
     if (card.mirrored_source_mode === "manual") {
       return { kind: "manual", label: `دستی (از id:${srcId})` };
     }
     return { kind: "source", label: "از منبع" };
+  }
+  if (card.price_source === "day_override") {
+    return { kind: "manual", label: "روز غیرعادی" };
   }
   if (card.use_manual_price || card.price_source === "manual") {
     return { kind: "manual", label: "دستی" };
@@ -77,8 +85,11 @@ function syncMirroredCardQuotes(cards) {
     if (!source) return c;
     const buy = Number(source.buy);
     if (!(buy > 0)) return c;
-    const mirroredMode =
-      source.use_manual_price || source.price_source === "manual" ? "manual" : "live";
+    const mirroredMode = source.price_source === "day_override"
+      ? "day_override"
+      : source.use_manual_price || source.price_source === "manual"
+        ? "manual"
+        : "live";
     if (Number(c.buy) === buy && Number(c.sell) === buy && c.mirrored_source_mode === mirroredMode) {
       return c;
     }
@@ -213,7 +224,7 @@ function isMirroredCard(card) {
 
 function isBlocked(card) {
   if (isMirroredCard(card)) return false;
-  if (card.price_source === "manual" || card.use_manual_price) return false;
+  if (card.price_source === "manual" || card.price_source === "day_override" || card.use_manual_price) return false;
   return !card.allow_buy || !card.allow_sell;
 }
 
@@ -226,10 +237,16 @@ function cardTypeKey(card) {
 }
 
 function sourceLabel(card) {
+  if (card.price_source === "day_override") return "روز غیرعادی";
   if (card.use_manual_price || card.price_source === "manual") return "قیمت دستی";
   if (isMirroredCard(card)) {
     const srcId = card.price_source_item_id || SOURCE_MIRROR_ITEM_ID;
-    return `آینه id:${srcId}${card.mirrored_source_mode === "manual" ? " (دستی)" : ""}`;
+    const mode = card.mirrored_source_mode === "day_override"
+      ? " (روز غیرعادی)"
+      : card.mirrored_source_mode === "manual"
+        ? " (دستی)"
+        : "";
+    return `آینه id:${srcId}${mode}`;
   }
   if (card.price_source === "live") return "goldbridge";
   return "ناموجود";
@@ -261,6 +278,9 @@ function cardSubtitle(card) {
 function footerStatus(card) {
   const blocked = isBlocked(card) && !card.override_source_restriction;
   if (blocked) return "△ سفارش محدود به مجوز منبع";
+  if (card.price_source === "day_override" || card.mirrored_source_mode === "day_override") {
+    return "قیمت روز غیرعادی";
+  }
   if (card.use_manual_price || card.price_source === "manual") return "قیمت دستی فعال";
   if (card.is_enabled && (card.orderable_buy || card.orderable_sell)) return "● آماده نمایش و سفارش";
   return "کمیسیون · گروه‌های مشتری";
@@ -787,6 +807,12 @@ export default function AdminPricesTab() {
   const [toast, setToast] = useState("");
   const [drawerCardId, setDrawerCardId] = useState(null);
   const [drawerTab, setDrawerTab] = useState("price");
+  const [dayPrice, setDayPrice] = useState(null);
+  const [dayOn, setDayOn] = useState(false);
+  const [dayBuy, setDayBuy] = useState("");
+  const [daySell, setDaySell] = useState("");
+  const [dayBusy, setDayBusy] = useState(false);
+  const dayDirtyRef = useRef(false);
   const busyIdRef = useRef(null);
   const fetchGenRef = useRef(0);
   const toastTimer = useRef(null);
@@ -804,11 +830,17 @@ export default function AdminPricesTab() {
   function reload({ force = false } = {}) {
     if (!force && busyIdRef.current != null) return;
     const gen = ++fetchGenRef.current;
-    fetchAdminPriceCards()
-      .then((data) => {
+    Promise.all([fetchAdminPriceCards(), fetchMainDayPrice().catch(() => null)])
+      .then(([data, day]) => {
         if (gen !== fetchGenRef.current) return;
         if (!force && busyIdRef.current != null) return;
         setCards(syncMirroredCardQuotes(data));
+        if (day && !dayDirtyRef.current) {
+          setDayPrice(day);
+          setDayOn(!!day.active);
+          setDayBuy(day.buy != null ? String(day.buy) : "");
+          setDaySell(day.sell != null ? String(day.sell) : "");
+        }
         setError("");
         setLastFetched(new Date());
       })
@@ -1141,18 +1173,22 @@ export default function AdminPricesTab() {
       </div>
 
       {mainCashCard && (
-        <div className="price-desk__mainstrip">
+        <div className={`price-desk__mainstrip ${dayOn ? "is-day" : ""}`}>
           <div className="price-desk__mainstrip-meta">
             <strong>{mainCashCard.display_name || "کارت اصلی روز"}</strong>
-            <span>قیمت منبع آبشده · کارت اصلی (id:{MAIN_CASH_ITEM_ID})</span>
+            <span>
+              {dayPrice?.active
+                ? "قیمت امروز دستی است · فردا به منبع برمی‌گردد"
+                : `قیمت منبع آبشده · کارت اصلی (id:${MAIN_CASH_ITEM_ID})`}
+            </span>
           </div>
           <div className="price-desk__mainstrip-prices">
             <div className="is-buy">
-              <span>خرید منبع</span>
+              <span>خرید</span>
               <b>{faMoney(mainCashCard.buy)}</b>
             </div>
             <div className="is-sell">
-              <span>فروش منبع</span>
+              <span>فروش</span>
               <b>{faMoney(mainCashCard.sell)}</b>
             </div>
           </div>
@@ -1163,6 +1199,92 @@ export default function AdminPricesTab() {
           >
             تنظیم کارت اصلی
           </button>
+          <div className="price-desk__dayprice">
+            <div className="price-desk__dayprice-row">
+              <div>
+                <strong>روز غیرعادی</strong>
+                <p>
+                  در روز عادی قیمت از منبع می‌آید. برای تعطیلی غیررسمی این را روشن کنید و قیمت اصلی روز را برای امروز وارد کنید. متفرقه و نقد کارتخوان هم از همین قیمت پیروی می‌کنند. فردا خودش به قیمت منبع برمی‌گردد.
+                </p>
+              </div>
+              <Switch
+                on={dayOn}
+                disabled={dayBusy}
+                label="روز غیرعادی"
+                onClick={() => {
+                  const next = !dayOn;
+                  setDayOn(next);
+                  dayDirtyRef.current = true;
+                  if (!next) {
+                    setDayBusy(true);
+                    setMainDayPrice({ enabled: false, buy: dayBuy, sell: daySell })
+                      .then((saved) => {
+                        dayDirtyRef.current = false;
+                        setDayPrice(saved);
+                        setDayOn(!!saved.active);
+                        reload({ force: true });
+                        showToast("قیمت اصلی روز به منبع برگشت");
+                      })
+                      .catch((e) => {
+                        setDayOn(true);
+                        alert(e.message || "برگشت به قیمت منبع ناموفق بود");
+                      })
+                      .finally(() => setDayBusy(false));
+                  }
+                }}
+              />
+            </div>
+            {dayOn && (
+              <>
+                <div className="price-desk__dayfields">
+                  <div className="price-desk__field">
+                    <label>خرید امروز (مثقال)</label>
+                    <FormattedNumberInput
+                      value={dayBuy}
+                      disabled={dayBusy}
+                      onChange={(raw) => {
+                        dayDirtyRef.current = true;
+                        setDayBuy(raw);
+                      }}
+                      placeholder="مثلاً ۳۴۵۰۰۰۰۰"
+                    />
+                  </div>
+                  <div className="price-desk__field">
+                    <label>فروش امروز (مثقال)</label>
+                    <FormattedNumberInput
+                      value={daySell}
+                      disabled={dayBusy}
+                      onChange={(raw) => {
+                        dayDirtyRef.current = true;
+                        setDaySell(raw);
+                      }}
+                      placeholder="مثلاً ۳۴۴۰۰۰۰۰"
+                    />
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="price-desk__btn price-desk__btn--gold"
+                  disabled={dayBusy}
+                  onClick={() => {
+                    setDayBusy(true);
+                    setMainDayPrice({ enabled: true, buy: dayBuy, sell: daySell })
+                      .then((saved) => {
+                        dayDirtyRef.current = false;
+                        setDayPrice(saved);
+                        setDayOn(!!saved.active);
+                        reload({ force: true });
+                        showToast("قیمت اصلی روز برای امروز ذخیره شد");
+                      })
+                      .catch((e) => alert(e.message || "ذخیره قیمت روز غیرعادی ناموفق بود"))
+                      .finally(() => setDayBusy(false));
+                  }}
+                >
+                  ذخیره قیمت امروز
+                </button>
+              </>
+            )}
+          </div>
         </div>
       )}
 

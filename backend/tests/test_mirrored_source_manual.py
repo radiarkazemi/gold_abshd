@@ -64,6 +64,7 @@ def setup_function():
     price_cards._latest_updated_at = None
     price_cards._card_config_cache = None
     price_cards._specials_ready = False
+    price_cards._day_override = None
 
 
 def test_motaferaghe_follows_live_buy():

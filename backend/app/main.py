@@ -130,8 +130,9 @@ async def startup_event():
     db = SessionLocal()
     try:
         ensure_super_admin_seeded(db)
-        from app.services.price_cards import ensure_special_mirrored_cards
+        from app.services.price_cards import ensure_special_mirrored_cards, load_main_day_price
         ensure_special_mirrored_cards(db)
+        load_main_day_price(db)
     finally:
         db.close()
 
