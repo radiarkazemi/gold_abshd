@@ -436,7 +436,18 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
 
 
 def apply_asnad_payload(db: Session, user, payload: Any) -> int:
-    """Cache normalized DoListAsnad rows on the user for PDF/report."""
+    """Replace the cached جزئیات حساب with this DoListAsnad result.
+
+    The cache is the customer report. A سند removed in Tahesab is absent
+    from the next successful list, so it leaves the report too. An error
+    payload is ignored so a failed pull cannot wipe the current report.
+    """
+    if isinstance(payload, dict) and _error_text(payload):
+        logger.warning(
+            "[tahesab] asnad user=%s ignored error payload",
+            getattr(user, "user_code", "?"),
+        )
+        return 0
     rows = parse_asnad_rows(payload)
     user.tahesab_asnad_json = json.dumps(rows, ensure_ascii=False)
     user.tahesab_asnad_at = datetime.utcnow()

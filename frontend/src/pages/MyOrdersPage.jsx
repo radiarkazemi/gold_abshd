@@ -90,27 +90,24 @@ export default function MyOrdersPage() {
     try {
       let data = await fetchMyLedger({ refresh });
       const beforeAt = data?.updated_at || ledgerUpdatedAt;
-      const cached = data.docs || [];
-      // Only block briefly when we have nothing to show; never hang on a stuck bridge job.
-      const shouldWait =
-        waitForFresh && data?.pending_refresh && cached.length === 0;
-      if (shouldWait) {
-        for (let i = 0; i < 4; i += 1) {
+      // Wait for this pull even when rows are already on screen. A سند
+      // deleted in Tahesab is missing from the new list and must leave the report.
+      if (waitForFresh && data?.pending_refresh) {
+        for (let i = 0; i < 8; i += 1) {
           await new Promise((r) => setTimeout(r, 2000));
           data = await fetchMyLedger({ refresh: false });
-          if ((data.docs || []).length > 0) break;
           const at = data?.updated_at;
-          if (at && at !== beforeAt) break;
+          if (at && beforeAt && at !== beforeAt) break;
           if (!data?.pending_refresh) break;
         }
       }
       const docs = data.docs || [];
       setLedgerDocs(docs);
       if (data.updated_at) setLedgerUpdatedAt(data.updated_at);
-      return docs;
+      return { docs, updatedAt: data.updated_at || null };
     } catch (e) {
       console.error(e);
-      return ledgerDocs;
+      return { docs: ledgerDocs, updatedAt: ledgerUpdatedAt };
     } finally {
       if (!silent) setLedgerLoading(false);
     }
@@ -118,14 +115,14 @@ export default function MyOrdersPage() {
 
   useEffect(() => {
     reload();
-    // Soft refresh if view-stale; wait only when cache is empty (capped).
+    // Pull the current جزئیات حساب and drop سند rows Tahesab no longer has.
     reloadLedger({ refresh: true, waitForFresh: true });
     fetchOrderLimits()
       .then((limits) => setPriceLabelMode(limits.price_label_mode || "mesghal_and_gram18"))
       .catch(() => {});
     const interval = setInterval(reload, 6000);
     const ledgerInterval = setInterval(
-      () => reloadLedger({ refresh: true, waitForFresh: false, silent: true }),
+      () => reloadLedger({ refresh: true, waitForFresh: true, silent: true }),
       15 * 60 * 1000
     );
     return () => {
@@ -251,15 +248,11 @@ export default function MyOrdersPage() {
             className="date-filter__download-all"
             disabled={ledgerLoading && ledgerDocs.length === 0}
             onClick={async () => {
-              // Prefer cached ledger; only wait on first empty pull.
-              let docs = ledgerDocs;
-              if (!docs.length) {
-                docs = await reloadLedger({ refresh: true, waitForFresh: true });
-              } else {
-                // Soft view-refresh in background (2m stale) — no UI hang.
-                reloadLedger({ refresh: true, waitForFresh: false, silent: true });
-              }
-              if (!docs.length) {
+              const { docs, updatedAt } = await reloadLedger({
+                refresh: true,
+                waitForFresh: true,
+              });
+              if (!docs.length && !updatedAt) {
                 alert("هنوز اسناد ته‌حساب دریافت نشده. چند ثانیه بعد دوباره تلاش کنید.");
                 return;
               }
@@ -280,13 +273,11 @@ export default function MyOrdersPage() {
             className="date-filter__download-all date-filter__download-all--ghost"
             disabled={ledgerLoading && ledgerDocs.length === 0}
             onClick={async () => {
-              let docs = ledgerDocs;
-              if (!docs.length) {
-                docs = await reloadLedger({ refresh: true, waitForFresh: true });
-              } else {
-                reloadLedger({ refresh: true, waitForFresh: false, silent: true });
-              }
-              if (!docs.length) {
+              const { docs, updatedAt } = await reloadLedger({
+                refresh: true,
+                waitForFresh: true,
+              });
+              if (!docs.length && !updatedAt) {
                 alert("هنوز اسناد ته‌حساب دریافت نشده. چند ثانیه بعد دوباره تلاش کنید.");
                 return;
               }
