@@ -18,6 +18,7 @@ from app.schemas.expert import (
     ExpertBotState,
     ExpertBotToggleIn,
     ExpertMotaferagheAyarIn,
+    ExpertPriceGapsIn,
 )
 from app.services import expert_desk, expert_bot
 
@@ -53,6 +54,25 @@ async def set_motaferaghe_ayar(
 
     ayar = set_ayar(db, payload.ayar)
     return {"ayar": ayar}
+
+
+@router.post("/price-gaps")
+async def set_price_gaps(
+    payload: ExpertPriceGapsIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("expert")),
+):
+    """اختلاف مجاز از مظنه جفت‌شده، for the bot's second price band."""
+    from app.services.expert_price_gap import set_gaps
+
+    return set_gaps(
+        db,
+        {
+            "abshode_abshode": payload.abshode_abshode,
+            "abshode_motaferaghe": payload.abshode_motaferaghe,
+            "abshode_kartkhan": payload.abshode_kartkhan,
+        },
+    )
 
 
 @router.get("/tehran-report", response_model=ExpertDayReportOut)

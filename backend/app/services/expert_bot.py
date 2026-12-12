@@ -101,6 +101,30 @@ def _kind_rank(kind: str | None) -> int:
         return 0
 
 
+def _pair_allowance(buy_kind: str, sell_kind: str, gaps: dict) -> int:
+    """Toman a pair may give up after the quotes are aligned.
+
+    The buy key may sit below the sell key by at most this amount.
+    آبشده with آبشده uses one number in both directions. A متفرقه side
+    uses the sell entry. A کارتخوان side uses the buy entry.
+    """
+    buy_kind = buy_kind or "abshode"
+    sell_kind = sell_kind or "abshode"
+    pair = {buy_kind, sell_kind}
+    if pair == {"abshode"}:
+        raw = gaps.get("abshode_abshode")
+    elif pair == {"abshode", "motaferaghe"}:
+        raw = gaps.get("abshode_motaferaghe")
+    elif pair == {"abshode", "kartkhan"}:
+        raw = gaps.get("abshode_kartkhan")
+    else:
+        raw = 0
+    try:
+        return max(0, int(raw or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def plan_tick(
     rows: list[dict],
     *,
@@ -108,16 +132,18 @@ def plan_tick(
     tehran_weight: float = 0.0,
     tehran_direction: str = "balanced",
     remains: list[dict] | None = None,
+    gaps: dict | None = None,
 ) -> dict:
     """
     Decide which pending rows to accept.
 
-    A row is {id, side, weight, quote, price_status, kind}. Only the same
-    مظنه can pair. At that price the order is آبشده, then نقد کارتخوان,
-    then متفرقه. A remaining balance of that kind is used before an order
-    still in line. A remaining balance at a different price does not win
-    over an in-line order at this price. A lower kind is taken only when
-    the higher kinds do not cover the weight.
+    A row is {id, side, weight, quote, price_status, kind}. The same مظنه
+    pairs first. At that price the order is آبشده, then نقد کارتخوان, then
+    متفرقه, and a remaining balance before an order still in line. A
+    different price never jumps ahead of that. After the exact price is
+    used, a buy may be lower and a sell higher by the saved اختلاف for
+    that pair. That second band uses the same kind order and the same
+    remain-before-line order, including weight already in each مانده.
     """
     del tehran_weight, tehran_direction  # kept so older callers still run
     held = []
@@ -148,6 +174,7 @@ def plan_tick(
     accept: list[dict] = []
     accepted_ids: set = set()
     keys = set(groups) | {slot[0] for slot in remain_left}
+    gaps = gaps or {}
 
     def units(key: int, side: str) -> list[dict]:
         built: list[dict] = []
@@ -155,15 +182,26 @@ def plan_tick(
         for kind in KIND_ORDER:
             weight = float(remain_left.get((key, side, kind), 0.0) or 0.0)
             if weight > 1e-9:
-                built.append({"order": None, "left": weight})
+                built.append({"order": None, "left": weight, "key": key, "kind": kind})
             for row in pending:
                 if (row.get("kind") or "abshode") == kind:
-                    built.append({"order": row, "left": float(row.get("weight") or 0)})
+                    built.append(
+                        {
+                            "order": row,
+                            "left": float(row.get("weight") or 0),
+                            "key": key,
+                            "kind": kind,
+                        }
+                    )
         return built
 
+    side_units = {
+        key: {"buy": units(key, "buy"), "sell": units(key, "sell")} for key in keys
+    }
+
     for key in keys:
-        buy_units = units(key, "buy")
-        sell_units = units(key, "sell")
+        buy_units = side_units[key]["buy"]
+        sell_units = side_units[key]["sell"]
         bi = 0
         si = 0
         while bi < len(buy_units) and si < len(sell_units):
@@ -187,8 +225,48 @@ def plan_tick(
                 bi += 1
             if sell["left"] <= 1e-9:
                 si += 1
-        # Same kind and same مظنه still join, so the grams that do not cancel
-        # become that book's مانده. A lower kind is not pulled in this way.
+
+    # Same priority again, for a price inside the saved اختلاف.
+    # A closer قیمت does not jump a higher kind or a remaining balance.
+    open_buys = [unit for bucket in side_units.values() for unit in bucket["buy"]]
+    open_sells = [unit for bucket in side_units.values() for unit in bucket["sell"]]
+    while True:
+        best = None
+        for sell in open_sells:
+            if sell["left"] <= 1e-9:
+                continue
+            for buy in open_buys:
+                if buy["left"] <= 1e-9:
+                    continue
+                gap = sell["key"] - buy["key"]
+                if gap <= 0 or gap > _pair_allowance(buy["kind"], sell["kind"], gaps):
+                    continue
+                rank = (
+                    _kind_rank(buy["kind"]),
+                    _kind_rank(sell["kind"]),
+                    0 if buy["order"] is None else 1,
+                    0 if sell["order"] is None else 1,
+                    gap,
+                )
+                if best is None or rank < best[0]:
+                    best = (rank, buy, sell)
+        if best is None:
+            break
+        _, buy, sell = best
+        take = min(buy["left"], sell["left"])
+        if take <= 1e-9:
+            break
+        buy["left"] -= take
+        sell["left"] -= take
+        for unit in (buy, sell):
+            order = unit["order"]
+            if order is not None and order["id"] not in accepted_ids:
+                accepted_ids.add(order["id"])
+                accept.append(order)
+
+    # Same kind and same مظنه still join, so the grams that do not cancel
+    # become that book's مانده. A lower kind is not pulled in this way.
+    for key in keys:
         touched = {
             ((row.get("kind") or "abshode"), row.get("side"))
             for row in accept
@@ -360,7 +438,9 @@ def _tick(db: Session) -> dict:
         briefs[order.id] = _brief(order, row)
 
     spread = _desk_spread(db, gold)
-    plan = plan_tick(rows, spread=spread, remains=_open_remains(db))
+    from app.services.expert_price_gap import get_gaps
+
+    plan = plan_tick(rows, spread=spread, remains=_open_remains(db), gaps=get_gaps(db))
     accepted_briefs = []
     errors = []
     for row in plan["accept"]:

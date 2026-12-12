@@ -10,6 +10,7 @@ import {
   deleteExpertHedge,
   setExpertBotEnabled,
   setMotaferagheAyar,
+  setExpertPriceGaps,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -195,6 +196,77 @@ function MotaferagheAyarControl({ ayar, onSaved }) {
         ذخیره عیار
       </button>
       <span>وزن میز و ربات = وزن فیزیکی × این عیار ÷ ۷۵۰. ته‌حساب همان وزن را با عیار ۷۴۰ ثبت می‌کند.</span>
+    </form>
+  );
+}
+
+function PriceGapControl({ gaps, onSaved }) {
+  const stored = gaps || {};
+  const [values, setValues] = useState({
+    abshode_abshode: String(stored.abshode_abshode ?? 120000),
+    abshode_motaferaghe: String(stored.abshode_motaferaghe ?? 120000),
+    abshode_kartkhan: String(stored.abshode_kartkhan ?? 120000),
+  });
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!gaps) return;
+    setValues({
+      abshode_abshode: String(gaps.abshode_abshode ?? 120000),
+      abshode_motaferaghe: String(gaps.abshode_motaferaghe ?? 120000),
+      abshode_kartkhan: String(gaps.abshode_kartkhan ?? 120000),
+    });
+  }, [gaps]);
+
+  const fields = [
+    ["abshode_abshode", "آبشده به آبشده", "خرید و فروش"],
+    ["abshode_motaferaghe", "آبشده به متفرقه", "فروش"],
+    ["abshode_kartkhan", "آبشده به کارتخوان", "خرید"],
+  ];
+
+  return (
+    <form
+      className="expert-ayar expert-gaps"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const next = {};
+        for (const [key] of fields) {
+          const amount = Number(values[key]);
+          if (!Number.isFinite(amount) || amount < 0 || amount > 20000000) {
+            alert("اختلاف قیمت باید بین ۰ و ۲۰٬۰۰۰٬۰۰۰ تومان باشد");
+            return;
+          }
+          next[key] = amount;
+        }
+        setBusy(true);
+        try {
+          await setExpertPriceGaps(next);
+          onSaved();
+        } catch (e) {
+          alert(e.message || "ذخیره اختلاف قیمت ناموفق بود");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      {fields.map(([key, title, side]) => (
+        <label key={key}>
+          {title}
+          <small>{side}</small>
+          <FormattedNumberInput
+            value={values[key]}
+            onChange={(raw) => setValues((current) => ({ ...current, [key]: raw }))}
+            aria-label={title}
+          />
+        </label>
+      ))}
+      <button type="submit" className="expert-btn" disabled={busy}>
+        ذخیره اختلاف
+      </button>
+      <span>
+        تومان روی مثقال. همان مظنه اول است. بعد از آن خرید می‌تواند تا این اختلاف پایین‌تر باشد و
+        فروش تا همین اختلاف بالاتر. این عدد روی مانده هر دسته هم اعمال می‌شود.
+      </span>
     </form>
   );
 }
@@ -646,9 +718,10 @@ export default function AdminExpertTab({ refreshSignal }) {
         <div className="expert-bot__copy">
           <strong>ربات تهاتر</strong>
           <p>
-            ربات فقط همان مظنه را جفت می‌کند. اولویت با آبشده است، بعد نقد کارتخوان، و در آخر
-            متفرقه. مانده همان قیمت از سفارش در صف جلوتر است؛ مانده قیمت دیگر جلو نمی‌زند. وزن
-            متفرقه با عیار زیر به ۷۵۰ تبدیل می‌شود. هر مانده پوشش جدا دارد و پوشش را دستی ثبت
+            ربات اول همان مظنه را جفت می‌کند. اولویت با آبشده است، بعد نقد کارتخوان، و در آخر
+            متفرقه. مانده همان قیمت از سفارش در صف جلوتر است. اگر همان مظنه نباشد، اختلاف ذخیره‌شده
+            اجازه می‌دهد خرید پایین‌تر یا فروش بالاتر قبول شود، با همان اولویت و روی مانده هر دسته.
+            وزن متفرقه با عیار زیر به ۷۵۰ تبدیل می‌شود. هر مانده پوشش جدا دارد و پوشش را دستی ثبت
             می‌کنید. ته‌حساب خرید متفرقه را با وزن فیزیکی و عیار ۷۴۰ می‌فرستد.
           </p>
         </div>
@@ -656,6 +729,7 @@ export default function AdminExpertTab({ refreshSignal }) {
           ayar={desk.motaferaghe_ayar}
           onSaved={reload}
         />
+        <PriceGapControl gaps={desk.price_gaps} onSaved={reload} />
         {bot.enabled && (
           <div className="expert-bot__status">
             <p className="expert-bot__overlap">

@@ -541,6 +541,27 @@ export async function setExpertBotEnabled(enabled) {
   return res.json();
 }
 
+export async function setExpertPriceGaps(gaps) {
+  const res = await fetch(`${API_BASE}/api/admin/expert/price-gaps`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({
+      abshode_abshode: Number(gaps.abshode_abshode),
+      abshode_motaferaghe: Number(gaps.abshode_motaferaghe),
+      abshode_kartkhan: Number(gaps.abshode_kartkhan),
+    }),
+  });
+  if (res.status === 401 || res.status === 403) {
+    clearAdminToken();
+    throw new Error("ADMIN_SESSION_EXPIRED");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "ذخیره اختلاف قیمت ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function setMotaferagheAyar(ayar) {
   const res = await fetch(`${API_BASE}/api/admin/expert/motaferaghe-ayar`, {
     method: "POST",

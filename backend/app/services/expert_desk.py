@@ -144,6 +144,12 @@ def _motaferaghe_ayar(db: Session) -> float:
     return get_ayar(db)
 
 
+def _price_gaps(db: Session) -> dict:
+    from app.services.expert_price_gap import get_gaps
+
+    return get_gaps(db)
+
+
 def _bot_state(db: Session) -> dict:
     try:
         from app.services.expert_bot import public_state
@@ -516,6 +522,7 @@ def get_desk(db: Session) -> dict:
         ),
         "bot": _bot_state(db),
         "motaferaghe_ayar": _motaferaghe_ayar(db),
+        "price_gaps": _price_gaps(db),
     }
 
 
