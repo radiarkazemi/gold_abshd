@@ -171,6 +171,12 @@ class ExpertDeskOut(BaseModel):
     dealers_sync: Optional[dict] = None
     abshode_sellers_group: Optional[str] = None
     bot: ExpertBotState = ExpertBotState()
+    # عیار the desk uses to show متفرقه as عیار 750. Tahesab stays on 740.
+    motaferaghe_ayar: float = 745.0
+
+
+class ExpertMotaferagheAyarIn(BaseModel):
+    ayar: float
 
 
 class ExpertDayReportOut(BaseModel):

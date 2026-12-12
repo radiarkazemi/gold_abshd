@@ -105,6 +105,12 @@ def update_dealer(
     return row
 
 
+def _motaferaghe_ayar(db: Session) -> float:
+    from app.services.motaferaghe_ayar import get_ayar
+
+    return get_ayar(db)
+
+
 def _bot_state(db: Session) -> dict:
     try:
         from app.services.expert_bot import public_state
@@ -175,7 +181,7 @@ def _related_order_brief(db: Session, order: Order | None) -> dict | None:
         "status": order.status.value if hasattr(order.status, "value") else order.status,
         "customer_name": cust.get("customer_name"),
         "customer_code": cust.get("customer_code"),
-        "weight_gram18": float(weight_equivalent(order)),
+        "weight_gram18": _desk_order_weight(db, order)[0],
         "mesghal17_price_at_submit": order.mesghal17_price_at_submit,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
@@ -225,11 +231,27 @@ def _order_hedged_weight(db: Session, order_id: str, cache: dict[str, float] | N
     return total
 
 
+def _desk_order_weight(db: Session, order: Order) -> tuple[float, float | None]:
+    """(weight on the desk, عیار used). متفرقه weight is the 750 equivalent."""
+    from app.services import price_cards
+    from app.services.motaferaghe_ayar import get_ayar, to_desk_weight
+
+    physical = float(weight_equivalent(order))
+    item_id = getattr(order, "goldbridge_item_id", None)
+    if item_id and price_cards.is_motaferaghe_card(int(item_id)):
+        ayar = get_ayar(db)
+        return to_desk_weight(physical, ayar), ayar
+    return physical, None
+
+
 def _enrich_order(db: Session, order: Order, hedge_cache: dict[str, float]) -> dict:
     d = order_to_dict(db, order)
-    w = weight_equivalent(order)
+    physical = float(weight_equivalent(order))
+    w, ayar = _desk_order_weight(db, order)
     hedged = _order_hedged_weight(db, order.id, hedge_cache)
     d["weight_gram18"] = w
+    d["physical_weight"] = physical
+    d["motaferaghe_ayar"] = ayar
     d["money_toman"] = order_total_toman(order)
     d["hedged_weight"] = hedged
     d["open_hedge_weight"] = max(0.0, w - hedged)
@@ -377,6 +399,7 @@ def get_desk(db: Session) -> dict:
             tahesab.settings, "TAHESAB_ABSHODE_SELLERS_GROUP", "آبشده فروش"
         ),
         "bot": _bot_state(db),
+        "motaferaghe_ayar": _motaferaghe_ayar(db),
     }
 
 
@@ -415,7 +438,7 @@ def create_hedge(
             if order.side == OrderSideEnum.buy
             else ExpertHedgeSideEnum.sell_to_dealer
         )
-        order_w = weight_equivalent(order)
+        order_w, _ayar = _desk_order_weight(db, order)
         already = _order_hedged_weight(db, order.id)
         remaining = max(0.0, order_w - already)
         w = float(weight_gram18) if weight_gram18 is not None else remaining

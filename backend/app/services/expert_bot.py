@@ -73,14 +73,19 @@ def run_once(db: Session) -> dict:
         _lock.release()
 
 
-def market_key(side: str, quote: float, spread: float) -> int:
+def market_key(side: str, quote: float, spread: float, kind: str = "abshode") -> int:
     """One number for a buy and a sell from the same board.
 
     ``quote`` is the locked raw مثقال (commission already removed).
     ``spread`` is the board's raw buy minus raw sell. A sell is shifted
     up by that spread so it lines up with the buy from the same moment.
+
+    متفرقه is priced from the main-card buy, so its quote already is
+    that buy. It is not shifted again, or it would miss the buyer.
     """
     base = round(float(quote))
+    if kind == "motaferaghe":
+        return base
     if side == "sell":
         return base + round(float(spread))
     return base
@@ -113,14 +118,19 @@ def plan_tick(
         side = row.get("side")
         if side not in ("buy", "sell"):
             continue
-        key = market_key(side, row["quote"], spread)
+        key = market_key(side, row["quote"], spread, row.get("kind") or "abshode")
         groups.setdefault(key, {"buy": [], "sell": []})[side].append(row)
     accept = []
     waiting = []
     for bucket in groups.values():
         if bucket["buy"] and bucket["sell"]:
+            # متفرقه fills the buyer before an آبشده sell at the same مظنه.
+            sells = sorted(
+                bucket["sell"],
+                key=lambda row: 0 if row.get("kind") == "motaferaghe" else 1,
+            )
             accept.extend(bucket["buy"])
-            accept.extend(bucket["sell"])
+            accept.extend(sells)
         else:
             waiting.extend(bucket["buy"])
             waiting.extend(bucket["sell"])
@@ -186,6 +196,11 @@ def build_message(
             f"{_fa_int(len(sell_rows))} فروش به جمع {_fa_g(sell_w)} گرم. "
             f"تهاتر داخلی {_fa_g(matched)} گرم."
         )
+        if any(r.get("kind") == "motaferaghe" for r in sell_rows):
+            parts.append(
+                "اولویت فروش با متفرقه است. اگر خرید از وزن متفرقه بیشتر باشد، "
+                "فروش آبشده هم به خریدار می‌رسد و باقی فروش همپوشانی تهران است."
+            )
         if from_tehran:
             parts.append("این وزن از مانده باز تهران کم شد.")
     elif skipped_reason == "one_side":
@@ -254,11 +269,13 @@ def _tick(db: Session) -> dict:
     briefs = {}
     for order in gold:
         live = _live_raw_price(db, order)
-        weight = float(weight_equivalent(order))
+        kind = _order_kind(order)
+        weight = _desk_weight(db, order)
         raw = order.mesghal17_raw_price_at_submit
         row = {
             "id": order.id,
             "side": order.side.value if hasattr(order.side, "value") else order.side,
+            "kind": kind,
             "weight": weight,
             "price_status": "unknown" if raw is None else "ok",
             "quote": None if raw is None else round(float(raw)),
@@ -268,7 +285,7 @@ def _tick(db: Session) -> dict:
         rows.append(row)
         briefs[order.id] = _brief(order, row)
 
-    spread = _board_spread(db, gold[0]) if gold else 0
+    spread = _desk_spread(db, gold)
     plan = plan_tick(rows, spread=spread)
     accepted_briefs = []
     errors = []
@@ -292,7 +309,12 @@ def _tick(db: Session) -> dict:
         skipped = "accept_failed"
     message = build_message(
         accepted=[
-            {"side": b["side"], "weight": b["weight_gram18"]} for b in accepted_briefs
+            {
+                "side": b["side"],
+                "weight": b["weight_gram18"],
+                "kind": b.get("kind"),
+            }
+            for b in accepted_briefs
         ],
         held=plan["held"],
         skipped_reason=skipped,
@@ -337,6 +359,31 @@ def _tick(db: Session) -> dict:
     return public_state(db)
 
 
+def _order_kind(order: Order) -> str:
+    item_id = getattr(order, "goldbridge_item_id", None)
+    if item_id and price_cards.is_motaferaghe_card(int(item_id)):
+        return "motaferaghe"
+    return "abshode"
+
+
+def _desk_weight(db: Session, order: Order) -> float:
+    """Grams the desk nets. متفرقه is converted to عیار 750."""
+    physical = float(weight_equivalent(order))
+    if _order_kind(order) != "motaferaghe":
+        return physical
+    from app.services.motaferaghe_ayar import get_ayar, to_desk_weight
+
+    return to_desk_weight(physical, get_ayar(db))
+
+
+def _desk_spread(db: Session, gold: list[Order]) -> int:
+    """Board gap from an آبشده card. متفرقه mirrors buy onto both sides, so its gap is 0."""
+    for order in gold:
+        if _order_kind(order) != "motaferaghe":
+            return _board_spread(db, order)
+    return 0
+
+
 def _book_open(db: Session) -> tuple[float, float, float, float]:
     """Overlap uses accepted gold only. Pending rows, including مظنه holds, stay out until a person or the bot accepts them."""
     accepted = [o for o in expert_desk._accepted_today_orders(db) if _is_gold(o)]
@@ -345,15 +392,15 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
 
     def open_weight(order: Order) -> float:
         hedged = expert_desk._order_hedged_weight(db, order.id, cache)
-        return max(0.0, float(weight_equivalent(order)) - hedged)
+        return max(0.0, _desk_weight(db, order) - hedged)
 
     def side_of(order: Order) -> str:
         return order.side.value if hasattr(order.side, "value") else order.side
 
     buy_open = sum(open_weight(o) for o in accepted if side_of(o) == "buy")
     sell_open = sum(open_weight(o) for o in accepted if side_of(o) == "sell")
-    buy_gross = sum(float(weight_equivalent(o)) for o in accepted if side_of(o) == "buy")
-    sell_gross = sum(float(weight_equivalent(o)) for o in accepted if side_of(o) == "sell")
+    buy_gross = sum(_desk_weight(db, o) for o in accepted if side_of(o) == "buy")
+    sell_gross = sum(_desk_weight(db, o) for o in accepted if side_of(o) == "sell")
     free_buy = sum(
         float(h.weight_gram18)
         for h in hedges
@@ -485,6 +532,7 @@ def _brief(order: Order, row: dict) -> dict:
     return {
         "id": order.id,
         "side": row["side"],
+        "kind": row.get("kind") or "abshode",
         "weight_gram18": float(row["weight"]),
         "customer_name": cust.get("customer_name"),
         "customer_code": cust.get("customer_code"),

@@ -17,6 +17,7 @@ from app.schemas.expert import (
     ExpertDayReportOut,
     ExpertBotState,
     ExpertBotToggleIn,
+    ExpertMotaferagheAyarIn,
 )
 from app.services import expert_desk, expert_bot
 
@@ -39,6 +40,19 @@ async def set_expert_bot(
 ):
     """Turn the desk bot on or off. On runs one pass immediately."""
     return expert_bot.set_enabled(db, payload.enabled, by=admin.get("username"))
+
+
+@router.post("/motaferaghe-ayar")
+async def set_motaferaghe_ayar(
+    payload: ExpertMotaferagheAyarIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("expert")),
+):
+    """عیار متفرقه for the 750 conversion on this desk. Tahesab stays at 740."""
+    from app.services.motaferaghe_ayar import set_ayar
+
+    ayar = set_ayar(db, payload.ayar)
+    return {"ayar": ayar}
 
 
 @router.get("/tehran-report", response_model=ExpertDayReportOut)

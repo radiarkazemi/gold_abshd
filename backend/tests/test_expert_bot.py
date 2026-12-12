@@ -9,14 +9,50 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services import expert_bot
 
 
-def _row(oid, side, weight, price_status="ok", quote=100_000_000):
+def _row(oid, side, weight, price_status="ok", quote=100_000_000, kind="abshode"):
     return {
         "id": oid,
         "side": side,
         "weight": weight,
         "price_status": price_status,
         "quote": quote,
+        "kind": kind,
     }
+
+
+def test_motaferaghe_sell_matches_the_buy_quote_ahead_of_abshode():
+    """متفرقه is priced from the main-card buy, so it lines up with that buy.
+
+    An آبشده sell still needs the board spread. When both sells are on
+    that مظنه, متفرقه is the sell the buyer is filled with first.
+    """
+    plan = expert_bot.plan_tick(
+        [
+            _row("buyer", "buy", 10, quote=110_750_000),
+            _row("abshode", "sell", 10, quote=110_630_000),
+            _row("scrap", "sell", 10, quote=110_750_000, kind="motaferaghe"),
+        ],
+        spread=120_000,
+    )
+    assert {r["id"] for r in plan["accept"]} == {"buyer", "abshode", "scrap"}
+    sells = [r["id"] for r in plan["accept"] if r["side"] == "sell"]
+    assert sells[0] == "scrap"
+    text = expert_bot.build_message(
+        accepted=plan["accept"],
+        held=[],
+        skipped_reason=None,
+        overlap_weight=10,
+        overlap_direction="sell_to_tehran",
+        matched=10,
+    )
+    assert "متفرقه" in text
+
+
+def test_motaferaghe_weight_uses_the_desk_ayar():
+    from app.gold_conversion import weight_at_ayar_to_750
+
+    assert abs(weight_at_ayar_to_750(10, 745) - 10 * 745 / 750) < 1e-9
+    assert abs(weight_at_ayar_to_750(10, 740) - 10 * 740 / 750) < 1e-9
 
 
 def test_example_nets_50g_buy_against_43g_of_sells():
