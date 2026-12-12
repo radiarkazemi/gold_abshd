@@ -801,6 +801,12 @@
   background: color-mix(in srgb, var(--buy) 12%, transparent);
 }
 
+.expert-pill--scrap {
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--gold) 45%, var(--hairline));
+  background: color-mix(in srgb, var(--gold) 18%, transparent);
+}
+
 .expert-pill--held {
   color: var(--gold-bright, var(--gold));
   border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline));

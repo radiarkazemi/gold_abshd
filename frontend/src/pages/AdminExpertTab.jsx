@@ -222,6 +222,11 @@ function CompactOrderCard({
         <span className={`expert-card__badge expert-card__badge--${order.side}`}>
           {SIDE_LABEL[order.side]}
         </span>
+        {isMotaferaghe && (
+          <span className="expert-pill expert-pill--scrap">
+            متفرقه · عیار {order.motaferaghe_ayar ?? "—"}
+          </span>
+        )}
         {held && (
           <span className="expert-pill expert-pill--held">کنار گذاشته — تغییر مظنه</span>
         )}

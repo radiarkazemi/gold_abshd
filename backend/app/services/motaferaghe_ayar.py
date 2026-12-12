@@ -22,10 +22,11 @@ TAHESAB_AYAR = 740.0
 
 def get_ayar(db: Session) -> float:
     row = db.query(AppSetting).filter(AppSetting.key == AYAR_KEY).first()
-    if not row or not (row.value or "").strip():
+    raw = getattr(row, "value", None) if row is not None else None
+    if raw is None or not str(raw).strip():
         return DEFAULT_AYAR
     try:
-        ayar = float(row.value)
+        ayar = float(raw)
     except (TypeError, ValueError):
         return DEFAULT_AYAR
     if ayar < MIN_AYAR or ayar > MAX_AYAR:

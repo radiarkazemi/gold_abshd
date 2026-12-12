@@ -13,6 +13,18 @@ const HEDGE_LABEL = {
 };
 
 /** One-line flow: خرید از مشتری → فروش به تهران */
+function scrapDetail(order) {
+  if (!order || Number(order.goldbridge_item_id) !== 900001) return "";
+  const ayar = order.motaferaghe_ayar;
+  const physical = order.physical_weight;
+  const bits = ["متفرقه"];
+  if (ayar != null && ayar !== "") bits.push(`عیار ${ayar}`);
+  if (physical != null && physical !== "") {
+    bits.push(`وزن فیزیکی ${fa(physical, { maximumFractionDigits: 3 })} گرم`);
+  }
+  return bits.join(" · ");
+}
+
 function flowLabel(orderSide, hedgeSide) {
   const left = SIDE_LABEL[orderSide] || orderSide || "—";
   const right = HEDGE_LABEL[hedgeSide] || hedgeSide || "—";
@@ -139,6 +151,7 @@ export default function ExpertTehranLedger({
                       </strong>
                       <span>
                         تایید · {SIDE_LABEL[o.side] || o.side}
+                        {scrapDetail(o) ? ` · ${scrapDetail(o)}` : ""}
                         {open > 1e-6 ? " · هنوز پوشش تهران ناقص" : " · پوشش تهران انجام شد"}
                       </span>
                     </div>
@@ -176,6 +189,7 @@ export default function ExpertTehranLedger({
                       </strong>
                       <span>
                         پوشش تهران · {flowLabel(o.side, h.side)}
+                        {scrapDetail(o) ? ` · ${scrapDetail(o)}` : ""}
                         {o.status === "accepted"
                           ? " · تاییدشده"
                           : o.status === "pending"

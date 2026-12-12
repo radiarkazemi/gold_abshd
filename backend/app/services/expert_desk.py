@@ -175,13 +175,17 @@ def _related_order_brief(db: Session, order: Order | None) -> dict | None:
     if not order:
         return None
     cust = order_customer_fields(db, order)
+    weight, ayar = _desk_order_weight(db, order)
     return {
         "id": order.id,
         "side": order.side.value if hasattr(order.side, "value") else order.side,
         "status": order.status.value if hasattr(order.status, "value") else order.status,
         "customer_name": cust.get("customer_name"),
         "customer_code": cust.get("customer_code"),
-        "weight_gram18": _desk_order_weight(db, order)[0],
+        "weight_gram18": weight,
+        "physical_weight": float(weight_equivalent(order)),
+        "goldbridge_item_id": order.goldbridge_item_id,
+        "motaferaghe_ayar": ayar,
         "mesghal17_price_at_submit": order.mesghal17_price_at_submit,
         "created_at": order.created_at,
         "updated_at": order.updated_at,
