@@ -1,21 +1,16 @@
 """
 Expert-desk bot.
 
-While the switch is on, pending gold buys and sells that still match the
-quote the customer locked are accepted together so they net. The leftover
-grams are announced as همپوشانی تهران. The bot never creates that Tehran
-hedge and never rejects an order.
+While the switch is on, the bot reads each order's locked مثقال after
+the customer's commission is set aside. A buy and a sell are submitted
+only when those prices are the same market: the raw buy and the raw
+sell differ by the board's own buy/sell gap, which is the remaining
+spread. Example: a buy at 111,040,000 and a sell at 110,870,000.
 
-A pending order whose live مثقال ۱۷ quote has moved (or cannot be read)
-is left on the desk until someone taps تایید برای بات. That flag lets the
-next pass count it immediately, and the countdown restarts so a lone
-order is not dropped while the bot waits for the other side.
-
-A lone order is also accepted when it reduces today's unhedged Tehran
-overlap. Example: 15g still to sell to Tehran, then a 10g customer buy
-is accepted and that overlap becomes 5g. The bot still does not create
-the Tehran hedge. An order larger than the open overlap stays pending.
-Reject and رد مظنه stay manual.
+If the price is different, that order stays pending until the opposite
+side arrives at that same price. The bot does not submit it on its own.
+After a pair is submitted, the grams that do not cancel are announced
+as پوشش تهران. The bot never creates that hedge and never rejects.
 """
 import asyncio
 import json
@@ -78,54 +73,72 @@ def run_once(db: Session) -> dict:
         _lock.release()
 
 
+def market_key(side: str, quote: float, spread: float) -> int:
+    """One number for a buy and a sell from the same board.
+
+    ``quote`` is the locked raw مثقال (commission already removed).
+    ``spread`` is the board's raw buy minus raw sell. A sell is shifted
+    up by that spread so it lines up with the buy from the same moment.
+    """
+    base = round(float(quote))
+    if side == "sell":
+        return base + round(float(spread))
+    return base
+
+
 def plan_tick(
     rows: list[dict],
     *,
+    spread: float = 0.0,
     tehran_weight: float = 0.0,
     tehran_direction: str = "balanced",
 ) -> dict:
     """
     Decide which pending rows to accept.
 
-    A row is {id, side, weight, price_status} with price_status in
-    ok | changed | unknown. Both a buy and a sell at the locked quote
-    are accepted together. With only one side, orders that fit inside
-    today's unhedged Tehran overlap are accepted and that overlap shrinks.
-    A customer buy reduces فروش به تهران; a customer sell reduces خرید از تهران.
-    Changed and unknown quotes are held either way.
+    A row is {id, side, weight, quote, price_status}. ``quote`` is the
+    raw مثقال locked at submit. A buy is submitted only together with a
+    sell whose price is the same after the commission and the board
+    spread are set aside, and the other way around. A different price
+    waits. Unknown quotes are held. Tehran overlap is not a reason to
+    submit a one-sided order.
     """
+    del tehran_weight, tehran_direction  # kept so older callers still run
     held = []
-    buys = []
-    sells = []
+    groups: dict[int, dict[str, list]] = {}
     for row in rows:
-        if row.get("price_status") != "ok":
+        if row.get("price_status") == "unknown" or row.get("quote") is None:
             held.append(row)
             continue
         side = row.get("side")
-        if side == "buy":
-            buys.append(row)
-        elif side == "sell":
-            sells.append(row)
-    if buys and sells:
-        return {"accept": buys + sells, "held": held, "skipped_reason": None, "from_tehran": False}
-    if not buys and not sells:
-        reason = "price_only" if held else "no_eligible"
-        return {"accept": [], "held": held, "skipped_reason": reason, "from_tehran": False}
-    cover_side = "buy" if tehran_direction == "sell_to_tehran" else (
-        "sell" if tehran_direction == "buy_from_tehran" else None
-    )
-    present = buys or sells
-    if cover_side and present and present[0].get("side") == cover_side and float(tehran_weight) > 1e-6:
-        chosen = _take_from_overlap(present, float(tehran_weight))
-        if chosen:
-            return {"accept": chosen, "held": held, "skipped_reason": None, "from_tehran": True}
-        return {
-            "accept": [],
-            "held": held,
-            "skipped_reason": "larger_than_tehran",
-            "from_tehran": False,
-        }
-    return {"accept": [], "held": held, "skipped_reason": "one_side", "from_tehran": False}
+        if side not in ("buy", "sell"):
+            continue
+        key = market_key(side, row["quote"], spread)
+        groups.setdefault(key, {"buy": [], "sell": []})[side].append(row)
+    accept = []
+    waiting = []
+    for bucket in groups.values():
+        if bucket["buy"] and bucket["sell"]:
+            accept.extend(bucket["buy"])
+            accept.extend(bucket["sell"])
+        else:
+            waiting.extend(bucket["buy"])
+            waiting.extend(bucket["sell"])
+    if accept:
+        reason = None
+    elif waiting:
+        reason = "one_side"
+    elif held:
+        reason = "price_only"
+    else:
+        reason = "no_eligible"
+    return {
+        "accept": accept,
+        "held": held,
+        "waiting": waiting,
+        "skipped_reason": reason,
+        "from_tehran": False,
+    }
 
 
 def _take_from_overlap(rows: list[dict], weight: float) -> list[dict]:
@@ -159,6 +172,7 @@ def build_message(
     overlap_direction: str,
     matched: float,
     from_tehran: bool = False,
+    waiting: list[dict] | None = None,
 ) -> str:
     parts: list[str] = []
     if accepted:
@@ -175,7 +189,10 @@ def build_message(
         if from_tehran:
             parts.append("این وزن از مانده باز تهران کم شد.")
     elif skipped_reason == "one_side":
-        parts.append("هر دو سمت خرید و فروش لازم است. ربات صبر می‌کند و چیزی را تایید نمی‌کند.")
+        parts.append(
+            "برای این مظنه هنوز سفارش مخالف با همان قیمت نیامده. "
+            "ربات صبر می‌کند و چیزی را تایید نمی‌کند."
+        )
     elif skipped_reason == "larger_than_tehran":
         parts.append("وزن معامله از مانده باز تهران بیشتر است. ربات آن را تایید نمی‌کند.")
     elif skipped_reason == "price_only":
@@ -184,6 +201,10 @@ def build_message(
         parts.append("تایید خودکار انجام نشد.")
     else:
         parts.append("معامله در انتظاری برای تهاتر نیست.")
+    if waiting:
+        parts.append(
+            f"{_fa_int(len(waiting))} معامله با قیمت دیگر مانده تا سفارش مخالف با همان مظنه بیاید."
+        )
     if held:
         parts.append(
             f"{_fa_int(len(held))} معامله کنار گذاشته شد تا تغییر مظنه را دستی تایید یا رد کنید. "
@@ -232,22 +253,23 @@ def _tick(db: Session) -> dict:
     rows = []
     briefs = {}
     for order in gold:
-        status, live = _price_status(db, order)
+        live = _live_raw_price(db, order)
         weight = float(weight_equivalent(order))
+        raw = order.mesghal17_raw_price_at_submit
         row = {
             "id": order.id,
             "side": order.side.value if hasattr(order.side, "value") else order.side,
             "weight": weight,
-            "price_status": status,
+            "price_status": "unknown" if raw is None else "ok",
+            "quote": None if raw is None else round(float(raw)),
             "live_price": live,
-            "submitted_price": order.mesghal17_raw_price_at_submit,
+            "submitted_price": raw,
         }
         rows.append(row)
         briefs[order.id] = _brief(order, row)
 
-    cover_buy, cover_sell, _, _ = _book_open(db)
-    cover_w, cover_dir = net_overlap(cover_buy, cover_sell)
-    plan = plan_tick(rows, tehran_weight=cover_w, tehran_direction=cover_dir)
+    spread = _board_spread(db, gold[0]) if gold else 0
+    plan = plan_tick(rows, spread=spread)
     accepted_briefs = []
     errors = []
     for row in plan["accept"]:
@@ -278,6 +300,7 @@ def _tick(db: Session) -> dict:
         overlap_direction=overlap_dir,
         matched=matched,
         from_tehran=bool(plan.get("from_tehran")) and bool(accepted_briefs),
+        waiting=plan.get("waiting") or [],
     )
     if coins:
         message += f" {_fa_int(len(coins))} سفارش سکه را ربات دست نمی‌زند."
@@ -350,7 +373,7 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
 
 
 def allow_order_for_bot(db: Session, order_id: str) -> Order:
-    """Let the bot count a price-changed pending order in its net."""
+    """Kept for older clients. A moved quote is no longer pulled into the net."""
     from fastapi import HTTPException
 
     order = db.query(Order).filter(Order.id == order_id).first()
@@ -374,31 +397,61 @@ def allow_order_for_bot(db: Session, order_id: str) -> Order:
     return order
 
 
+def _commission_allowance(order: Order) -> float:
+    """Toman the shop added or subtracted for this customer. That gap is the known spread."""
+    raw = getattr(order, "mesghal17_raw_price_at_submit", None)
+    final = getattr(order, "mesghal17_price_at_submit", None)
+    if raw is None or final is None:
+        return 0.0
+    return abs(float(final) - float(raw))
+
+
 def _price_status(db: Session, order: Order) -> tuple[str, float | None]:
-    if getattr(order, "bot_include", False):
-        return "ok", _live_raw_price(db, order)
-    submitted = order.mesghal17_raw_price_at_submit
+    submitted = getattr(order, "mesghal17_raw_price_at_submit", None)
     live = _live_raw_price(db, order)
     if submitted is None or live is None:
         return "unknown", live
-    if round(float(live)) != round(float(submitted)):
-        return "changed", live
-    return "ok", live
+    gap = abs(round(float(live)) - round(float(submitted)))
+    # Buy 111,040,000 and sell 110,870,000 are the same market: the
+    # difference is this customer's commission, not تغییر مظنه.
+    # A move larger than that fee stays for a person.
+    if gap <= _commission_allowance(order) + 1e-6:
+        return "ok", live
+    return "changed", live
+
+
+def _effective_item(db: Session, item_id: int) -> dict | None:
+    try:
+        card = price_cards.get_card_state(db, int(item_id))
+        raw = price_cards.get_raw_item(int(item_id))
+        source_id = getattr(card, "price_source_item_id", None) if card else None
+        src_card = price_cards.get_card_state(db, int(source_id)) if source_id else None
+        return price_cards.resolve_effective_item(card, raw, db, source_card=src_card)
+    except Exception:
+        logger.exception("[expert-bot] live price failed for item %s", item_id)
+        return None
+
+
+def _board_spread(db: Session, order: Order) -> int:
+    """Raw buy minus raw sell on this order's card. Commission is not in these quotes."""
+    item_id = getattr(order, "goldbridge_item_id", None)
+    if not item_id:
+        return 0
+    effective = _effective_item(db, int(item_id))
+    if not effective:
+        return 0
+    buy = effective.get("buy")
+    sell = effective.get("sell")
+    if buy is None or sell is None:
+        return 0
+    return int(round(float(buy)) - round(float(sell)))
 
 
 def _live_raw_price(db: Session, order: Order) -> float | None:
     item_id = order.goldbridge_item_id
     if not item_id:
         return None
-    try:
-        card = price_cards.get_card_state(db, int(item_id))
-        raw = price_cards.get_raw_item(int(item_id))
-        source_id = getattr(card, "price_source_item_id", None) if card else None
-        src_card = price_cards.get_card_state(db, int(source_id)) if source_id else None
-        effective = price_cards.resolve_effective_item(card, raw, db, source_card=src_card)
-    except Exception:
-        logger.exception("[expert-bot] live price failed for order %s", order.id)
-        return None
+    effective = _effective_item(db, int(item_id))
     if not effective:
         return None
     if price_cards.is_motaferaghe_card(int(item_id)) or price_cards.is_naghd_kartkhan_card(int(item_id)):

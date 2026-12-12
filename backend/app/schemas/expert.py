@@ -113,7 +113,7 @@ class ExpertDeskTotals(BaseModel):
     sell: ExpertSideTotals  # کارت فروش — فقط در انتظار
     pending_count: int = 0
     accepted_count: int = 0  # accepted in session (used for Tehran net, not buy/sell cards)
-    # مانده تهران: pending + accepted session, after hedges.
+    # مانده تهران: accepted today only, after hedges. Pending does not move it.
     # sell open - buy open. >0 → sell to Tehran; <0 → buy from Tehran.
     net_weight: float = 0.0
     net_direction: str = "balanced"  # balanced | sell_to_tehran | buy_from_tehran

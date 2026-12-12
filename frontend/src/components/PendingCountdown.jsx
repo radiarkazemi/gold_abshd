@@ -27,7 +27,6 @@ export default function PendingCountdown({ order, onExpire }) {
   }, [order?.id, order?.pending_deadline_at, order?.retry_count]);
 
   useEffect(() => {
-    if (order?.bot_include) return undefined;
     const id = setInterval(() => {
       const left = Math.max(0, Math.ceil((deadlineRef.current - Date.now()) / 1000));
       setSecondsLeft(left);
@@ -37,11 +36,7 @@ export default function PendingCountdown({ order, onExpire }) {
       }
     }, 250);
     return () => clearInterval(id);
-  }, [order?.id, order?.bot_include, onExpire]);
-
-  if (order?.bot_include) {
-    return <span className="order-card__countdown order-bot-allowed">در محاسبه ربات</span>;
-  }
+  }, [order?.id, onExpire]);
 
   if (secondsLeft <= 0) {
     return <span className="order-card__countdown order-card__countdown--expired">۰۰:۰۰</span>;

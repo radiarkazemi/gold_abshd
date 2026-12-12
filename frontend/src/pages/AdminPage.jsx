@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { formatTehranTime } from "../utils/tehranTime";
-import { fetchOrders, decideOrder, openAdminSocket, getAdminToken, clearAdminToken, fetchReceiptBlobUrlAsAdmin, getAdminIdentity, refreshAdminSession, fetchPrice, fetchAdminKycPending, fetchExpertBotEnabled, allowOrderForBot } from "../api";
-import BotPriceAllowButton from "../components/BotPriceAllowButton";
+import { fetchOrders, decideOrder, openAdminSocket, getAdminToken, clearAdminToken, fetchReceiptBlobUrlAsAdmin, getAdminIdentity, refreshAdminSession, fetchPrice, fetchAdminKycPending } from "../api";
 import PendingCountdown from "../components/PendingCountdown";
 import AdminUsersTab from "./AdminUsersTab";
 import AdminLoginPage from "./AdminLoginPage";
@@ -75,7 +74,6 @@ function todayIso() {
 
 function shouldShowInOrdersTable(order) {
   if (order.status !== "pending") return true;
-  if (order.bot_include) return true;
   return remainingFromOrder(order) > 0;
 }
 
@@ -100,7 +98,6 @@ function AdminPanel({ onLogout, identity }) {
   const [dateFrom, setDateFrom] = useState(todayIso());
   const [dateTo, setDateTo] = useState(todayIso());
   const [liveCards, setLiveCards] = useState([]);
-  const [botOn, setBotOn] = useState(false);
   const visibleOrders = orders.filter(shouldShowInOrdersTable);
   const dateFilteredOrders = visibleOrders.filter((o) => {
     const d = o.created_at.slice(0, 10);
@@ -136,7 +133,6 @@ function AdminPanel({ onLogout, identity }) {
     try {
       const data = await fetchOrders(currentFilter || undefined);
       setOrders(data);
-      fetchExpertBotEnabled().then(setBotOn).catch(() => {});
     } catch (e) {
       if (e.message === "ADMIN_SESSION_EXPIRED") {
         onLogout();
@@ -324,19 +320,6 @@ function AdminPanel({ onLogout, identity }) {
     return () => ws.close();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
-
-  async function handleAllowBot(orderId) {
-    setBusyId(orderId);
-    setOrders((list) => list.map((o) => (o.id === orderId ? { ...o, bot_include: true } : o)));
-    try {
-      await allowOrderForBot(orderId);
-      await reload(filter);
-    } catch (e) {
-      alert(e.message || "تایید برای ربات ناموفق بود");
-    } finally {
-      setBusyId(null);
-    }
-  }
 
   async function handleDecision(orderId, status) {
     setBusyId(orderId);
@@ -558,14 +541,6 @@ function AdminPanel({ onLogout, identity }) {
                                 >
                                   رد به دلیل تغییر مظنه
                                 </button>
-                                <BotPriceAllowButton
-                                  order={order}
-                                  priceMove={priceMove}
-                                  botOn={botOn}
-                                  busy={busyId === order.id}
-                                  onAllow={handleAllowBot}
-                                  className="order-btn order-btn--bot"
-                                />
                               </div>
                             </>
                           )}

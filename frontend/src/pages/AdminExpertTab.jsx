@@ -9,7 +9,6 @@ import {
   createExpertHedge,
   deleteExpertHedge,
   setExpertBotEnabled,
-  allowOrderForBot,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -17,8 +16,6 @@ import ExpertTehranLedger from "../components/ExpertTehranLedger";
 import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
-import { orderPriceChangeLabel } from "../utils/orderPriceChange";
-import BotPriceAllowButton from "../components/BotPriceAllowButton";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -160,24 +157,20 @@ function CompactOrderCard({
   onDecide,
   onExpire,
   onAssign,
-  liveCards,
   botHeld,
-  botOn,
-  onAllowBot,
 }) {
   const openHedge = Math.max(0, Number(order.open_hedge_weight ?? orderGoldWeight(order)));
   const uncovered = openHedge > 1e-6;
-  const priceMove = orderPriceChangeLabel(order, liveCards);
   const held = Boolean(botHeld);
   return (
     <article
-      className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held || priceMove ? " expert-card--held" : ""}`}
+      className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held ? " expert-card--held" : ""}`}
     >
       <header className="expert-card__head">
         <span className={`expert-card__badge expert-card__badge--${order.side}`}>
           {SIDE_LABEL[order.side]}
         </span>
-        {(held || priceMove) && (
+        {held && (
           <span className="expert-pill expert-pill--held">کنار گذاشته — تغییر مظنه</span>
         )}
         <div className="expert-card__meta">
@@ -242,14 +235,6 @@ function CompactOrderCard({
         >
           رد مظنه
         </button>
-        <BotPriceAllowButton
-          order={order}
-          priceMove={priceMove || botHeld}
-          botOn={botOn}
-          busy={busyId === order.id}
-          onAllow={onAllowBot}
-          className="expert-btn expert-btn--bot"
-        />
         <DealerAssignInline
           order={order}
           dealers={dealers}
@@ -345,23 +330,6 @@ export default function AdminExpertTab({ refreshSignal }) {
       alert(e.message === "ADMIN_SESSION_EXPIRED" ? "نشست مدیر تمام شد" : e.message || "ربات عوض نشد");
     } finally {
       setBotBusy(false);
-    }
-  }
-
-  async function handleAllowBot(orderId) {
-    setBusyId(orderId);
-    setDesk((prev) => {
-      if (!prev) return prev;
-      const mark = (rows) => (rows || []).map((o) => (o.id === orderId ? { ...o, bot_include: true } : o));
-      return { ...prev, buy_orders: mark(prev.buy_orders), sell_orders: mark(prev.sell_orders) };
-    });
-    try {
-      await allowOrderForBot(orderId);
-      reload();
-    } catch (e) {
-      alert(e.message || "تایید برای ربات ناموفق بود");
-    } finally {
-      setBusyId(null);
     }
   }
 
@@ -740,8 +708,8 @@ export default function AdminExpertTab({ refreshSignal }) {
       <div className="expert-explanation">
         <Icon name="alert" />
         <p>
-          کارت خرید/فروش فقط <b>در انتظار</b> را نشان می‌دهد. مانده، تمام خرید و فروش تأییدشده امروز را
-          هم تهاتر می‌کند. پس از پوشش تهران، مانده صفر می‌شود.
+          کارت خرید/فروش فقط <b>در انتظار</b> را نشان می‌دهد. مانده پوشش تهران فقط بعد از تایید
+          معامله تغییر می‌کند. پس از پوشش تهران، مانده صفر می‌شود.
         </p>
         <details>
           <summary>توضیح بیشتر</summary>
@@ -817,10 +785,7 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onDecide={handleDecide}
                   onExpire={handleExpire}
                   onAssign={handleAssign}
-                  liveCards={liveCards}
                   botHeld={heldIds.has(o.id)}
-                  botOn={Boolean(bot.enabled)}
-                  onAllowBot={handleAllowBot}
                 />
               ))
             )}
@@ -853,10 +818,7 @@ export default function AdminExpertTab({ refreshSignal }) {
                   onDecide={handleDecide}
                   onExpire={handleExpire}
                   onAssign={handleAssign}
-                  liveCards={liveCards}
                   botHeld={heldIds.has(o.id)}
-                  botOn={Boolean(bot.enabled)}
-                  onAllowBot={handleAllowBot}
                 />
               ))
             )}

@@ -1,7 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { formatTehranTime } from "../utils/tehranTime";
-import { fetchOrders, decideOrder, fetchAdminUsers, fetchTradingStatus, updateTradingStatus, fetchOrderLimits, updateOrderLimits, fetchPrice, fetchExpertBotEnabled, allowOrderForBot } from "../api";
-import BotPriceAllowButton from "../components/BotPriceAllowButton";
+import { fetchOrders, decideOrder, fetchAdminUsers, fetchTradingStatus, updateTradingStatus, fetchOrderLimits, updateOrderLimits, fetchPrice } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
@@ -27,7 +26,6 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
   const [tradingOnline, setTradingOnline] = useState(true);
   const [statusBusy, setStatusBusy] = useState(false);
   const [liveCards, setLiveCards] = useState([]);
-  const [botOn, setBotOn] = useState(false);
 
   async function handleStatusToggle(online) {
     setStatusBusy(true);
@@ -84,7 +82,6 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
       .catch(console.error)
       .finally(() => setLoading(false));
     fetchTradingStatus().then((s) => setTradingOnline(s.is_online)).catch(() => {});
-    fetchExpertBotEnabled().then(setBotOn).catch(() => {});
   }
 
   const handlePendingExpire = useCallback((orderId) => {
@@ -118,19 +115,6 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
     if (refreshSignal !== undefined) reload();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [refreshSignal]);
-
-  async function handleAllowBot(orderId) {
-    setBusyId(orderId);
-    setPending((list) => list.map((o) => (o.id === orderId ? { ...o, bot_include: true } : o)));
-    try {
-      await allowOrderForBot(orderId);
-      reload();
-    } catch (e) {
-      alert(e.message || "تایید برای ربات ناموفق بود");
-    } finally {
-      setBusyId(null);
-    }
-  }
 
   async function handleDecision(orderId, status) {
     setBusyId(orderId);
@@ -230,14 +214,6 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
             >
               رد به دلیل تغییر مظنه
             </button>
-            <BotPriceAllowButton
-              order={order}
-              priceMove={priceMove}
-              botOn={botOn}
-              busy={busyId === order.id}
-              onAllow={handleAllowBot}
-              className="order-btn order-btn--bot"
-            />
           </div>
         </div>
       </div>
