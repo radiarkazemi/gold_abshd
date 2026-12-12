@@ -27,7 +27,7 @@ def test_retry_routes_schedule_background_push():
     assert "background_tasks" in inspect.signature(orders_router.retry_my_order_at_new_price).parameters
 
 
-def test_send_one_passes_timeout(monkeypatch):
+def test_send_one_is_immediate_high_urgency(monkeypatch):
     seen = {}
 
     fake = ModuleType("pywebpush")
@@ -49,8 +49,52 @@ def test_send_one_passes_timeout(monkeypatch):
         auth="a",
         admin_username="admin",
     )
-    assert admin_push._send_one(MagicMock(), row, {"tag": "order-1"}, "priv") is True
+    ok, gone = admin_push._send_one(row, {"tag": "order-1"}, "priv")
+    assert ok is True
+    assert gone is False
     assert seen["timeout"] == admin_push.WEBPUSH_TIMEOUT_SECONDS
+    assert seen["headers"]["Urgency"] == "high"
+    assert "Topic" not in seen["headers"]
+
+
+def test_broadcast_does_not_wait_for_each_device(monkeypatch):
+    import time
+
+    def slow(row, payload, priv):
+        time.sleep(0.25)
+        return True, False
+
+    monkeypatch.setattr(admin_push, "_send_one", slow)
+    monkeypatch.setattr(admin_push, "get_vapid_keys", lambda db: ("priv", "pub"))
+
+    class FakeQuery:
+        def all(self):
+            return [
+                SimpleNamespace(endpoint=f"https://push.example/{i}", p256dh="p", auth="a", admin_username="a")
+                for i in range(4)
+            ]
+
+        def filter(self, *args, **kwargs):
+            return self
+
+        def delete(self, *args, **kwargs):
+            return 0
+
+    class FakeSession:
+        def query(self, *args, **kwargs):
+            return FakeQuery()
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    started = time.perf_counter()
+    sent = admin_push.broadcast_admin_push(FakeSession(), {"tag": "order-1"})
+    elapsed = time.perf_counter() - started
+    assert sent == 4
+    assert elapsed < 0.7
 
 
 def test_notify_new_order_isolated_closes_session(monkeypatch):

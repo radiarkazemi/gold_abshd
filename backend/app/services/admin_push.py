@@ -15,7 +15,9 @@ import base64
 import json
 import logging
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
+from types import SimpleNamespace
 
 # Hung FCM/web-push must not stall the customer's order POST.
 WEBPUSH_TIMEOUT_SECONDS = 8
@@ -128,19 +130,28 @@ def remove_subscription(db: Session, *, endpoint: str, admin_username: str | Non
     db.commit()
 
 
-def _send_one(db: Session, row, payload: dict, vapid_private: str) -> bool:
+def _push_headers() -> dict:
+    # Urgency high asks FCM to wake the phone now.
+    # Do not set Topic. FCM holds a topic message for about a minute so it
+    # can replace it, which is why alerts were arriving late. Each alert
+    # already has its own notification tag, so nothing needs collapsing.
+    return {"Urgency": "high"}
+
+
+def _send_one(row, payload: dict, vapid_private: str) -> tuple[bool, bool]:
+    """POST one subscription. Returns (delivered, subscription_gone)."""
     try:
         from pywebpush import webpush, WebPushException
     except ImportError:
         logger.warning("[push] pywebpush not installed — skipping")
-        return False
+        return False, False
 
     subscription_info = {
         "endpoint": row.endpoint,
         "keys": {"p256dh": row.p256dh, "auth": row.auth},
     }
     try:
-        # TTL must be long enough for Doze / offline Android devices.
+        # TTL must be long enough for a phone that is briefly offline.
         # 120s caused drops when FCM could not wake the phone quickly;
         # 24h keeps the message queued until the device comes online.
         webpush(
@@ -150,35 +161,30 @@ def _send_one(db: Session, row, payload: dict, vapid_private: str) -> bool:
             vapid_claims=_vapid_claims(),
             ttl=86400,
             timeout=WEBPUSH_TIMEOUT_SECONDS,
-            headers={
-                "Urgency": "high",
-                # Unique topic per alert so FCM does not collapse distinct orders.
-                "Topic": str(payload.get("tag") or "admin")[:32],
-            },
+            headers=_push_headers(),
         )
-        return True
+        return True, False
     except WebPushException as e:
         status = getattr(getattr(e, "response", None), "status_code", None)
         if status in (404, 410):
             logger.info("[push] dropping expired subscription for %s", row.admin_username)
-            try:
-                db.delete(row)
-                db.commit()
-            except Exception:
-                db.rollback()
-        else:
-            logger.warning("[push] send failed for %s: %s", row.admin_username, e)
-        return False
+            return False, True
+        logger.warning("[push] send failed for %s: %s", row.admin_username, e)
+        return False, False
     except Exception as e:
         logger.warning("[push] send failed for %s: %s", row.admin_username, e)
-        return False
+        return False, False
 
 
 def broadcast_admin_push(db: Session, payload: dict) -> int:
-    """Send a push payload to every stored admin subscription. Returns send count."""
+    """Send a push payload to every stored admin subscription. Returns send count.
+
+    Devices are notified together. A slow or dead endpoint must not hold
+    the next phone back for the request timeout.
+    """
     from app.models_db import AdminPushSubscription
 
-    rows = db.query(AdminPushSubscription).all()
+    rows = list(db.query(AdminPushSubscription).all())
     if not rows:
         return 0
     try:
@@ -187,10 +193,47 @@ def broadcast_admin_push(db: Session, payload: dict) -> int:
         logger.warning("[push] cannot load VAPID keys: %s", e)
         return 0
 
+    # Plain copies so worker threads never touch the SQLAlchemy session.
+    jobs = [
+        SimpleNamespace(
+            endpoint=row.endpoint,
+            p256dh=row.p256dh,
+            auth=row.auth,
+            admin_username=row.admin_username,
+        )
+        for row in rows
+    ]
+
+    def _run(job):
+        ok, expired = _send_one(job, payload, priv)
+        return job.endpoint, ok, expired
+
     sent = 0
-    for row in list(rows):
-        if _send_one(db, row, payload, priv):
-            sent += 1
+    gone: list[str] = []
+    workers = min(8, len(jobs))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(_run, job) for job in jobs]
+        for fut in as_completed(futures):
+            try:
+                endpoint, ok, expired = fut.result()
+            except Exception:
+                logger.exception("[push] worker failed")
+                continue
+            if ok:
+                sent += 1
+            if expired:
+                gone.append(endpoint)
+    if gone:
+        try:
+            (
+                db.query(AdminPushSubscription)
+                .filter(AdminPushSubscription.endpoint.in_(gone))
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("[push] failed to drop expired subscriptions")
     return sent
 
 
