@@ -177,6 +177,20 @@ class ExpertBotToggleIn(BaseModel):
     enabled: bool
 
 
+class ExpertPriceGaps(BaseModel):
+    abshode_abshode: int = 120_000
+    abshode_motaferaghe: int = 120_000
+    abshode_kartkhan: int = 120_000
+    motaferaghe_kartkhan: int = 120_000
+
+
+class ExpertPriceGapsIn(BaseModel):
+    abshode_abshode: int
+    abshode_motaferaghe: int
+    abshode_kartkhan: int
+    motaferaghe_kartkhan: int
+
+
 class ExpertDeskOut(BaseModel):
     buy_orders: list[dict]  # pending only — board left column
     sell_orders: list[dict]  # pending only — board right column
@@ -192,6 +206,7 @@ class ExpertDeskOut(BaseModel):
     bot: ExpertBotState = ExpertBotState()
     # عیار the desk uses to show متفرقه as عیار 750. Tahesab stays on 740.
     motaferaghe_ayar: float = 745.0
+    price_gaps: ExpertPriceGaps = ExpertPriceGaps()
 
 
 class ExpertMotaferagheAyarIn(BaseModel):

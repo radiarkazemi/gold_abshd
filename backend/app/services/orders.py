@@ -30,8 +30,10 @@ When an order is accepted:
   order was submitted. Coin orders are always by count directly - no
   weight/amount toggle exists for them.
 """
+import contextvars
 import json
 import logging
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session
@@ -361,17 +363,40 @@ def prefer_tahesab_balance(user, gold: float, cash: float, updated_at=None) -> d
     }
 
 
+# One desk refresh asks for the same customer's balance once per order.
+# The cache lives only for that refresh.
+_balance_cache: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "user_balance_cache", default=None
+)
+
+
+@contextmanager
+def cached_user_balances():
+    """Reuse each customer's balance for the rest of this refresh."""
+    token = _balance_cache.set({})
+    try:
+        yield
+    finally:
+        _balance_cache.reset(token)
+
+
 def get_user_balance(db: Session, user_id: str) -> dict:
     """گرم۱۸ gold + cash.
 
     When Tahesab has been pulled for this user, that مانده is the source
     of truth (shop books). Otherwise fall back to the app ledger sum.
     """
+    cache = _balance_cache.get()
+    if cache is not None and user_id in cache:
+        return cache[user_id]
     from app.models_db import User
 
     user = db.query(User).filter(User.id == user_id).first()
     if user is not None and getattr(user, "tahesab_balance_at", None) is not None:
-        return prefer_tahesab_balance(user, 0.0, 0.0)
+        result_balance = prefer_tahesab_balance(user, 0.0, 0.0)
+        if cache is not None:
+            cache[user_id] = result_balance
+        return result_balance
 
     result = (
         db.query(
@@ -384,7 +409,10 @@ def get_user_balance(db: Session, user_id: str) -> dict:
         .first()
     )
     gold_balance, cash_balance, updated_at = result
-    return prefer_tahesab_balance(user, gold_balance, cash_balance, updated_at)
+    result_balance = prefer_tahesab_balance(user, gold_balance, cash_balance, updated_at)
+    if cache is not None:
+        cache[user_id] = result_balance
+    return result_balance
 
 
 def get_user_coin_balances(db: Session, user_id: str) -> dict[int, float]:

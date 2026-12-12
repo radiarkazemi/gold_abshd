@@ -255,6 +255,9 @@ class Order(Base):
     reject_reason = Column(String, nullable=True)
     # Expert bot may count this pending order even though the quote moved.
     bot_include = Column(Boolean, nullable=False, default=False)
+    # Grams of this order already used to cover another book, or covered by
+    # another book. Same-book buys and sells still net on their own card.
+    bot_covered_weight = Column(Float, nullable=False, default=0)
 
     # Tahesab Factor_Code returned by DoNewSanadBuySale* on accept.
     tahesab_factor_code = Column(String, nullable=True, index=True)

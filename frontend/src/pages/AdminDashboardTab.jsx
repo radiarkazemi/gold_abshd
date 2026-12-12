@@ -1,6 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { formatTehranTime } from "../utils/tehranTime";
-import { fetchOrders, decideOrder, fetchAdminUsers, fetchTradingStatus, updateTradingStatus, fetchOrderLimits, updateOrderLimits, fetchPrice } from "../api";
+import { fetchOrders, fetchOrderCount, decideOrder, fetchAdminUsers, fetchTradingStatus, updateTradingStatus, fetchOrderLimits, updateOrderLimits, fetchPrice } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
@@ -38,7 +38,7 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
       setStatusBusy(false);
     }
   }
-  const [accepted, setAccepted] = useState([]);
+  const [acceptedCount, setAcceptedCount] = useState(0);
   const [users, setUsers] = useState([]);
   const [loading, setLoading] = useState(true);
   const [busyId, setBusyId] = useState(null);
@@ -71,12 +71,12 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
   function reload() {
     Promise.all([
       fetchOrders("pending"),
-      fetchOrders("accepted"),
+      fetchOrderCount("accepted"),
       fetchAdminUsers(),
     ])
-      .then(([p, a, u]) => {
+      .then(([p, acceptedTotal, u]) => {
         setPending(p);
-        setAccepted(a);
+        setAcceptedCount(acceptedTotal);
         setUsers(u);
       })
       .catch(console.error)
@@ -132,7 +132,7 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
 
   const kpis = [
     { label: "سفارش‌های در انتظار", value: pending.length, color: "var(--gold-bright)" },
-    { label: "سفارش‌های تایید شده", value: accepted.length, color: "var(--buy-bright)" },
+    { label: "سفارش‌های تایید شده", value: acceptedCount, color: "var(--buy-bright)" },
     { label: "تعداد کاربران", value: users.length, color: "var(--text)" },
     { label: "کاربران مسدود", value: blockedCount, color: "var(--sell-bright)" },
   ];

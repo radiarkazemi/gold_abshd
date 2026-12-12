@@ -481,6 +481,19 @@ export async function fetchOrder(orderId) {
   return res.json();
 }
 
+export async function fetchOrderCount(status) {
+  const url = apiUrl("/api/admin/orders/count");
+  if (status) url.searchParams.set("status", status);
+  const res = await fetch(url, { headers: { ...adminAuthHeaders() } });
+  if (res.status === 401 || res.status === 403) {
+    clearAdminToken();
+    throw new Error("ADMIN_SESSION_EXPIRED");
+  }
+  if (!res.ok) throw new Error("Failed to fetch order count");
+  const data = await res.json();
+  return Number(data.count) || 0;
+}
+
 export async function fetchOrders(status) {
   const url = apiUrl("/api/admin/orders");
   if (status) url.searchParams.set("status", status);
@@ -537,6 +550,28 @@ export async function setExpertBotEnabled(enabled) {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || "تغییر وضعیت ربات ناموفق بود");
+  }
+  return res.json();
+}
+
+export async function setExpertPriceGaps(gaps) {
+  const res = await fetch(`${API_BASE}/api/admin/expert/price-gaps`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({
+      abshode_abshode: Number(gaps.abshode_abshode),
+      abshode_motaferaghe: Number(gaps.abshode_motaferaghe),
+      abshode_kartkhan: Number(gaps.abshode_kartkhan),
+      motaferaghe_kartkhan: Number(gaps.motaferaghe_kartkhan),
+    }),
+  });
+  if (res.status === 401 || res.status === 403) {
+    clearAdminToken();
+    throw new Error("ADMIN_SESSION_EXPIRED");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "ذخیره اختلاف قیمت ناموفق بود");
   }
   return res.json();
 }
