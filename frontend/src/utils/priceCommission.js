@@ -2,7 +2,7 @@
 // if the formula ever changes there.
 // Market formula: گرم۱۸ = مثقال۱۷ / 4.3318
 const MESGHAL17_TO_GRAM18 = 4.3318;
-// متفرقه بفروشید: (قیمت خرید کارت اصلی / 4.39) + کارمزد
+// متفرقه بفروشید: (قیمت خرید کارت اصلی + کارمزد) / 4.39
 const MOTAFEREGHE_TO_GRAM18 = 4.39;
 export const MOTAFEREGHE_ITEM_ID = 900001;
 export const NAGHD_KARTKHAN_ITEM_ID = 900002;
@@ -52,12 +52,11 @@ export function personalizePrice(rawPrice, commissionType, commissionBuyValue, c
     rawPrice.goldbridge_item_id === NAGHD_KARTKHAN_ITEM_ID;
 
   if (isMotaferaghe && !isCoin) {
-    // Main card buy, formula (÷ 4.39), then the full commission on the gram.
+    // Commission on the main-card buy, then ÷ 4.39.
     const raw = rawPrice.buy_price ?? rawPrice.sell_price;
-    const gram = motaferagheToGram18(raw);
-    const fee = commissionType === "percentage" ? gram * (Number(buyValue || 0) / 100) : Number(buyValue || 0);
-    const gram18 = gram + fee;
-    const mesghal = gram18 * MOTAFEREGHE_TO_GRAM18;
+    const fee = commissionAmount(raw, commissionType, buyValue);
+    const mesghal = raw + fee;
+    const gram18 = motaferagheToGram18(mesghal);
     return {
       ...rawPrice,
       buy_price: mesghal,

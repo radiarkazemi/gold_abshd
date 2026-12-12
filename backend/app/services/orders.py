@@ -73,13 +73,13 @@ def _price_gold_order(
 ) -> tuple[float, float, float]:
     """Return (mesghal17_raw, mesghal17_final, price_at_submit_gram18_or_coin).
 
-    متفرقه بفروشید: gram = main-card buy / 4.39, then add commission.
-    The stored مثقال is that gram price × 4.39.
+    متفرقه بفروشید: final_mesghal = main-card buy + commission,
+    gram18 = final_mesghal / 4.39.
 
     نقد کارتخوان بخرید: base = id:1 buy, final = (base + commission) + 100_000.
     """
     if price_cards.is_motaferaghe_card(goldbridge_item_id):
-        # Main card buy, then ÷ 4.39, then the commission on top.
+        # Commission on the main-card buy, then ÷ 4.39.
         raw = float(raw_item["buy"])
         _gram, final_gram = motaferaghe_customer_gram(raw, commission_type, commission_value)
         final_mesghal = final_gram * MOTAFEREGHE_TO_GRAM18

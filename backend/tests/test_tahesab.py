@@ -596,14 +596,14 @@ def test_sync_motaferaghe_mazaneh_from_gram_when_mesghal_missing(mock_sync_user,
     assert kwargs["mablagh_kol"] == 24.33 * 263_644_647 * 10
 
 
-def test_motaferaghe_commission_is_added_after_the_formula():
+def test_motaferaghe_commission_is_added_before_the_formula():
     from app.gold_conversion import motaferaghe_customer_gram
 
     gram, final = motaferaghe_customer_gram(4_390_000, "fixed", 20_000)
     assert abs(gram - 1_000_000) < 1e-6
-    assert abs(final - 1_020_000) < 1e-6
+    assert abs(final - (4_390_000 + 20_000) / 4.39) < 1e-6
     _, percent = motaferaghe_customer_gram(4_390_000, "percentage", 1)
-    assert abs(percent - 1_010_000) < 1e-6
+    assert abs(percent - (4_390_000 * 1.01) / 4.39) < 1e-4
 
 
 def test_motaferaghe_weight_converts_740_to_750_then_mesghal17():
