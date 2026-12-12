@@ -200,23 +200,31 @@ function MotaferagheAyarControl({ ayar, onSaved }) {
   );
 }
 
+function gapValues(gaps) {
+  return {
+    abshode_abshode: String(gaps?.abshode_abshode ?? 120000),
+    abshode_motaferaghe: String(gaps?.abshode_motaferaghe ?? 120000),
+    abshode_kartkhan: String(gaps?.abshode_kartkhan ?? 120000),
+  };
+}
+
 function PriceGapControl({ gaps, onSaved }) {
-  const stored = gaps || {};
-  const [values, setValues] = useState({
-    abshode_abshode: String(stored.abshode_abshode ?? 120000),
-    abshode_motaferaghe: String(stored.abshode_motaferaghe ?? 120000),
-    abshode_kartkhan: String(stored.abshode_kartkhan ?? 120000),
-  });
+  const [values, setValues] = useState(() => gapValues(gaps));
   const [busy, setBusy] = useState(false);
+  const dirtyRef = useRef(false);
+  const savedKey = [
+    gaps?.abshode_abshode ?? "",
+    gaps?.abshode_motaferaghe ?? "",
+    gaps?.abshode_kartkhan ?? "",
+  ].join("|");
 
   useEffect(() => {
-    if (!gaps) return;
-    setValues({
-      abshode_abshode: String(gaps.abshode_abshode ?? 120000),
-      abshode_motaferaghe: String(gaps.abshode_motaferaghe ?? 120000),
-      abshode_kartkhan: String(gaps.abshode_kartkhan ?? 120000),
-    });
-  }, [gaps]);
+    // The desk reloads every few seconds with a new object. Ignore that
+    // while a number is being edited, and ignore it when the saved
+    // numbers themselves did not change.
+    if (dirtyRef.current) return;
+    setValues(gapValues(gaps));
+  }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps -- savedKey is the three numbers
 
   const fields = [
     ["abshode_abshode", "آبشده به آبشده", "خرید و فروش"],
@@ -241,6 +249,7 @@ function PriceGapControl({ gaps, onSaved }) {
         setBusy(true);
         try {
           await setExpertPriceGaps(next);
+          dirtyRef.current = false;
           onSaved();
         } catch (e) {
           alert(e.message || "ذخیره اختلاف قیمت ناموفق بود");
@@ -255,7 +264,10 @@ function PriceGapControl({ gaps, onSaved }) {
           <small>{side}</small>
           <FormattedNumberInput
             value={values[key]}
-            onChange={(raw) => setValues((current) => ({ ...current, [key]: raw }))}
+            onChange={(raw) => {
+              dirtyRef.current = true;
+              setValues((current) => ({ ...current, [key]: raw }));
+            }}
             aria-label={title}
           />
         </label>
