@@ -36,7 +36,7 @@ function pickTodayOrders(data, nowMs = Date.now()) {
   return (data || []).filter((o) => {
     if (tehranDayKey(o.created_at) !== today) return false;
     if (isSettledStatus(o.status)) return true;
-    if (o.status === "pending" && remainingFromOrder(o, nowMs) > 0) return true;
+    if (o.status === "pending" && (o.bot_include || remainingFromOrder(o, nowMs) > 0)) return true;
     return false;
   });
 }

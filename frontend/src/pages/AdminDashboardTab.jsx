@@ -121,6 +121,7 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
 
   async function handleAllowBot(orderId) {
     setBusyId(orderId);
+    setPending((list) => list.map((o) => (o.id === orderId ? { ...o, bot_include: true } : o)));
     try {
       await allowOrderForBot(orderId);
       reload();

@@ -109,6 +109,19 @@ def test_moved_live_quote_is_changed_status():
     assert live == 100_000_500
 
 
+def test_bot_hold_stays_active_after_the_countdown():
+    from datetime import datetime, timedelta
+    from app.models_db import OrderStatusEnum
+    from app.services.orders import is_active_pending
+
+    order = SimpleNamespace(
+        status=OrderStatusEnum.pending,
+        bot_include=True,
+        pending_deadline_at=datetime.utcnow() - timedelta(seconds=5),
+    )
+    assert is_active_pending(order) is True
+
+
 def test_bot_include_lets_a_moved_quote_into_the_net():
     order = SimpleNamespace(mesghal17_raw_price_at_submit=100_000_000, bot_include=True)
     with patch.object(expert_bot, "_live_raw_price", return_value=101_000_000):

@@ -8,16 +8,19 @@ hedge and never rejects an order.
 
 A pending order whose live مثقال ۱۷ quote has moved (or cannot be read)
 is left on the desk until someone taps تایید برای بات. That flag lets the
-next pass count it. Reject and رد مظنه stay manual.
+next pass count it immediately, and the countdown restarts so a lone
+order is not dropped while the bot waits for the other side.
+Reject and رد مظنه stay manual.
 """
 import asyncio
 import json
 import logging
 import threading
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import settings
 from app.models_db import AppSetting, ExpertHedgeSideEnum, Order
 from app.services import expert_desk, price_cards
 from app.services.orders import decide_order, weight_equivalent
@@ -314,9 +317,16 @@ def allow_order_for_bot(db: Session, order_id: str) -> Order:
     if status != "pending":
         raise HTTPException(status_code=400, detail="فقط سفارش در انتظار را می‌توان به ربات داد")
     order.bot_include = True
+    # Fresh window so the click itself cannot eat the last seconds.
+    order.pending_deadline_at = datetime.utcnow() + timedelta(seconds=settings.ORDER_PENDING_SECONDS)
     order.updated_at = datetime.utcnow()
     db.add(order)
     db.commit()
+    db.refresh(order)
+    try:
+        run_once(db)
+    except Exception:
+        logger.exception("[expert-bot] immediate pass after تایید برای بات failed")
     db.refresh(order)
     return order
 

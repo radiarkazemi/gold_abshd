@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from fastapi import APIRouter, BackgroundTasks, Depends, WebSocket, WebSocketDisconnect, Query, HTTPException
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 import logging
 
@@ -38,8 +39,13 @@ async def list_orders(status: str | None = None, db: Session = Depends(get_db), 
         if status == "pending":
             now = datetime.utcnow()
             query = query.filter(
-                Order.pending_deadline_at.isnot(None),
-                Order.pending_deadline_at > now,
+                or_(
+                    Order.bot_include.is_(True),
+                    and_(
+                        Order.pending_deadline_at.isnot(None),
+                        Order.pending_deadline_at > now,
+                    ),
+                )
             )
             orders = query.order_by(Order.pending_deadline_at.asc()).all()
             return [order_to_admin_out(db, o) for o in orders]
