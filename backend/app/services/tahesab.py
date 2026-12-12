@@ -897,11 +897,10 @@ def ensure_roles_from_group_names(db: Session, names: list[str]) -> dict[str, li
     """Match app categories to this Tahesab group list.
 
     A name that already exists keeps its commission, price labels, and limits.
-    A Tahesab group with no category is created. A category that is not in the
-    list is removed. Users who were on a removed category stay in the app
-    with no category, so the delete does not fail the role foreign key.
+    A Tahesab group with no category is created. Categories already in the app
+    stay, and a customer's category is not cleared or moved.
     """
-    from app.models_db import CommissionTypeEnum, PriceCardCommission, Role, User, gen_uuid
+    from app.models_db import CommissionTypeEnum, Role, gen_uuid
 
     roles = db.query(Role).all()
     by_name: dict[str, Role] = {}
@@ -931,23 +930,9 @@ def ensure_roles_from_group_names(db: Session, names: list[str]) -> dict[str, li
         by_name[key] = role
         created.append(name)
 
-    removed: list[str] = []
-    if wanted:
-        keep = {id(by_name[key]) for key in wanted if key in by_name}
-        for role in roles:
-            if id(role) in keep:
-                continue
-            for user in db.query(User).filter(User.role_id == role.id).all():
-                user.role_id = None
-                db.add(user)
-            db.query(PriceCardCommission).filter(PriceCardCommission.role_id == role.id).delete(
-                synchronize_session=False
-            )
-            db.delete(role)
-            removed.append(role.name)
-    if created or removed:
+    if created:
         db.commit()
-    return {"created": created, "existing": existing, "removed": removed}
+    return {"created": created, "existing": existing, "removed": []}
 
 
 def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
@@ -1351,10 +1336,10 @@ def assign_user_tahesab_group(db: Session, user, group_name: str | None) -> bool
 
 
 def apply_customer_groups(db: Session, payload: Any) -> int:
-    """Update each linked app user's category from their Tahesab group.
+    """Fill an empty app category from the group already stored on that Tahesab customer.
 
-    آبشده فروشان and every other group name on the list are applied.
-    Customers with no app user are left alone.
+    A customer who already has a category keeps it. بازخوانی must not move
+    همکار، خانگی، or any other category that was registered for them.
     """
     from app.models_db import User
 
@@ -1375,7 +1360,7 @@ def apply_customer_groups(db: Session, payload: Any) -> int:
         if role is None:
             continue
         for user in users:
-            if user.role_id == role.id:
+            if user.role_id:
                 continue
             user.role_id = role.id
             db.add(user)

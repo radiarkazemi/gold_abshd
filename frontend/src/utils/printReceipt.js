@@ -192,7 +192,7 @@ function printHtml(html) {
   else win.addEventListener("load", start, { once: true });
 }
 
-export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gram18" } = {}) {
+export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gram18", includeToolbar = true } = {}) {
   const { docs } = buildCustomerLedgerDocs([order], { priceLabelMode });
   const trade = docs.find((d) => d.kind === "trade") || docs[0];
   const payment = docs.find((d) => d.kind === "payment");
@@ -287,7 +287,7 @@ export function buildOrderReceiptHtml(order, { priceLabelMode = "mesghal_and_gra
 </style>
 </head>
 <body>
-  ${printToolbarHtml()}
+  ${includeToolbar ? printToolbarHtml() : ""}
   ${watermarkHtml()}
   <div class="report-body">
   <h1>آبشده قصر طلا</h1>
@@ -327,13 +327,35 @@ function docWhen(doc) {
   return { date: "", time: "" };
 }
 
+function abshodeDetail(doc) {
+  const kind = String(doc.docType || "");
+  const isMove = /ورود آبشده|خروج آبشده/.test(kind) || doc.isAbshode;
+  if (!isMove) return "";
+  const bits = [];
+  const weight = Number(doc.weight);
+  if (weight) bits.push(`وزن ${fa(weight, { maximumFractionDigits: 3 })} گرم`);
+  if (doc.ayar != null && Number(doc.ayar) !== 0) {
+    bits.push(`عیار ${fa(Number(doc.ayar), { maximumFractionDigits: 2 })}`);
+  }
+  if (doc.ang) bits.push(`انگ ${doc.ang}`);
+  if (doc.labName) bits.push(`آزمایشگاه ${doc.labName}`);
+  return bits.join(" · ");
+}
+
 function sharhText(doc) {
   if (doc.isOpening) return "مانده از قبل";
   const type = doc.docType && doc.docType !== "—" ? String(doc.docType) : "";
   const text = String(doc.explanation || "").trim();
-  if (!text) return type || "—";
-  if (!type || text.includes(type)) return text;
-  return `${type} — ${text}`;
+  let base = "—";
+  if (!text) base = type || "—";
+  else if (!type || text.includes(type)) base = text;
+  else base = `${type} — ${text}`;
+  const detail = abshodeDetail(doc);
+  if (!detail) return base;
+  if (base === "—") return detail;
+  if (base === type) return `${type} — ${detail}`;
+  if (base.includes(detail)) return base;
+  return `${base} — ${detail}`;
 }
 
 function withOpeningBalance(docs) {
@@ -367,6 +389,7 @@ export function buildOrdersReceiptHtml(
     ledgerDocs,
     preferLedger = false,
     customerName = "",
+    includeToolbar = true,
   } = {}
 ) {
   // Explicit ledgerDocs (even empty) means: use Tahesab only, never invent from app orders.
@@ -466,7 +489,7 @@ export function buildOrdersReceiptHtml(
 </style>
 </head>
 <body>
-  ${printToolbarHtml()}
+  ${includeToolbar ? printToolbarHtml() : ""}
   ${watermarkHtml()}
   <div class="report-body">
   <h1>آبشده قصر طلا</h1>

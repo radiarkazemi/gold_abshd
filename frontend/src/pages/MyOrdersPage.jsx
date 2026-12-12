@@ -295,6 +295,7 @@ export default function MyOrdersPage() {
                 ledgerDocs: docs,
                 preferLedger: true,
                 customerName,
+                includeToolbar: false,
               });
               setPreview({
                 title: `گزارش ته‌حساب (${fa(docs.length)})`,
@@ -422,7 +423,7 @@ export default function MyOrdersPage() {
                   onClick={() =>
                     setPreview({
                       title: "مشاهده رسید",
-                      html: buildOrderReceiptHtml(order, { priceLabelMode }),
+                      html: buildOrderReceiptHtml(order, { priceLabelMode, includeToolbar: false }),
                       onDownload: () => downloadOrderReceipt(order, { priceLabelMode }),
                     })
                   }
