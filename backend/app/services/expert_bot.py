@@ -106,7 +106,8 @@ def _pair_allowance(buy_kind: str, sell_kind: str, gaps: dict) -> int:
 
     The buy key may sit below the sell key by at most this amount.
     آبشده with آبشده uses one number in both directions. A متفرقه side
-    uses the sell entry. A کارتخوان side uses the buy entry.
+    with آبشده uses the sell entry. A کارتخوان side with آبشده uses the
+    buy entry. متفرقه with کارتخوان uses its own entry.
     """
     buy_kind = buy_kind or "abshode"
     sell_kind = sell_kind or "abshode"
@@ -117,6 +118,8 @@ def _pair_allowance(buy_kind: str, sell_kind: str, gaps: dict) -> int:
         raw = gaps.get("abshode_motaferaghe")
     elif pair == {"abshode", "kartkhan"}:
         raw = gaps.get("abshode_kartkhan")
+    elif pair == {"motaferaghe", "kartkhan"}:
+        raw = gaps.get("motaferaghe_kartkhan")
     else:
         raw = 0
     try:

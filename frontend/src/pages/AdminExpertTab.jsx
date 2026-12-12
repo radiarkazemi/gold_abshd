@@ -205,6 +205,7 @@ function gapValues(gaps) {
     abshode_abshode: String(gaps?.abshode_abshode ?? 120000),
     abshode_motaferaghe: String(gaps?.abshode_motaferaghe ?? 120000),
     abshode_kartkhan: String(gaps?.abshode_kartkhan ?? 120000),
+    motaferaghe_kartkhan: String(gaps?.motaferaghe_kartkhan ?? 120000),
   };
 }
 
@@ -216,6 +217,7 @@ function PriceGapControl({ gaps, onSaved }) {
     gaps?.abshode_abshode ?? "",
     gaps?.abshode_motaferaghe ?? "",
     gaps?.abshode_kartkhan ?? "",
+    gaps?.motaferaghe_kartkhan ?? "",
   ].join("|");
 
   useEffect(() => {
@@ -224,12 +226,13 @@ function PriceGapControl({ gaps, onSaved }) {
     // numbers themselves did not change.
     if (dirtyRef.current) return;
     setValues(gapValues(gaps));
-  }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps -- savedKey is the three numbers
+  }, [savedKey]); // eslint-disable-line react-hooks/exhaustive-deps -- savedKey is the saved gap numbers
 
   const fields = [
     ["abshode_abshode", "آبشده به آبشده", "خرید و فروش"],
     ["abshode_motaferaghe", "آبشده به متفرقه", "فروش"],
     ["abshode_kartkhan", "آبشده به کارتخوان", "خرید"],
+    ["motaferaghe_kartkhan", "متفرقه به کارتخوان", "خرید"],
   ];
 
   return (
@@ -276,8 +279,9 @@ function PriceGapControl({ gaps, onSaved }) {
         ذخیره اختلاف
       </button>
       <span>
-        تومان روی مثقال. همان مظنه اول است. بعد از آن خرید می‌تواند تا این اختلاف پایین‌تر باشد و
-        فروش تا همین اختلاف بالاتر. این عدد روی مانده هر دسته هم اعمال می‌شود.
+        تومان روی مثقال. همان مظنه و این اختلاف با هم سنجیده می‌شوند. خرید می‌تواند تا این
+        اختلاف پایین‌تر باشد و فروش تا همین اختلاف بالاتر. وزن جا مانده روی همان کارت می‌ماند.
+        متفرقه به کارتخوان یعنی خرید کارتخوان با مانده یا سفارش متفرقه.
       </span>
     </form>
   );

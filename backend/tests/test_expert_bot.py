@@ -230,6 +230,43 @@ def test_kartkhan_uses_its_own_gap_not_the_abshode_gap():
     assert waiting["accept"] == []
 
 
+def test_kartkhan_buy_takes_motaferaghe_inside_its_gap_and_leaves_the_rest():
+    """A card buy uses scrap within متفرقه به کارتخوان. The extra grams stay on متفرقه."""
+    gaps = {**_GAPS, "motaferaghe_kartkhan": 120_000, "abshode_abshode": 0, "abshode_kartkhan": 0}
+    plan = expert_bot.plan_tick(
+        [
+            _row("scrap", "sell", 20, quote=110_800_000, kind="motaferaghe"),
+            _row("card", "buy", 8, quote=110_700_000, kind="kartkhan"),
+        ],
+        spread=0,
+        gaps=gaps,
+    )
+    assert {row["id"] for row in plan["accept"]} == {"scrap", "card"}
+    assert abs(plan["covers"][0]["weight"] - 8) < 1e-9
+
+    outside = expert_bot.plan_tick(
+        [
+            _row("scrap", "sell", 20, quote=110_900_000, kind="motaferaghe"),
+            _row("card", "buy", 8, quote=110_700_000, kind="kartkhan"),
+        ],
+        spread=0,
+        gaps=gaps,
+    )
+    assert outside["accept"] == []
+
+    abshode_first = expert_bot.plan_tick(
+        [
+            _row("scrap", "sell", 20, quote=110_750_000, kind="motaferaghe"),
+            _row("melt", "sell", 8, quote=110_630_000),
+            _row("card", "buy", 8, quote=110_750_000, kind="kartkhan"),
+        ],
+        spread=120_000,
+        gaps={**gaps, "abshode_kartkhan": 120_000},
+    )
+    assert {row["id"] for row in abshode_first["accept"]} == {"melt", "card"}
+    assert [row["id"] for row in abshode_first["waiting"]] == ["scrap"]
+
+
 def test_motaferaghe_sell_uses_its_own_gap():
     plan = expert_bot.plan_tick(
         [

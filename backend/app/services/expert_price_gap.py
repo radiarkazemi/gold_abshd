@@ -3,7 +3,8 @@
 The number is تومان on the مثقال. A buy may be this much below the
 aligned price, and a sell this much above it. آبشده به آبشده is one
 number for both directions. آبشده به متفرقه is the sell-side pair.
-آبشده به کارتخوان is the buy-side pair.
+آبشده به کارتخوان is the buy-side pair. متفرقه به کارتخوان pairs a
+scrap sell with a card buy.
 """
 from datetime import datetime
 
@@ -15,6 +16,7 @@ GAP_KEYS = {
     "abshode_abshode": "expert_gap_abshode_abshode",
     "abshode_motaferaghe": "expert_gap_abshode_motaferaghe",
     "abshode_kartkhan": "expert_gap_abshode_kartkhan",
+    "motaferaghe_kartkhan": "expert_gap_motaferaghe_kartkhan",
 }
 DEFAULT_GAP = 120_000
 MAX_GAP = 20_000_000

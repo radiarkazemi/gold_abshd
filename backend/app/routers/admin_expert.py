@@ -71,6 +71,7 @@ async def set_price_gaps(
             "abshode_abshode": payload.abshode_abshode,
             "abshode_motaferaghe": payload.abshode_motaferaghe,
             "abshode_kartkhan": payload.abshode_kartkhan,
+            "motaferaghe_kartkhan": payload.motaferaghe_kartkhan,
         },
     )
 

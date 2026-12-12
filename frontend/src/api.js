@@ -562,6 +562,7 @@ export async function setExpertPriceGaps(gaps) {
       abshode_abshode: Number(gaps.abshode_abshode),
       abshode_motaferaghe: Number(gaps.abshode_motaferaghe),
       abshode_kartkhan: Number(gaps.abshode_kartkhan),
+      motaferaghe_kartkhan: Number(gaps.motaferaghe_kartkhan),
     }),
   });
   if (res.status === 401 || res.status === 403) {

@@ -181,12 +181,14 @@ class ExpertPriceGaps(BaseModel):
     abshode_abshode: int = 120_000
     abshode_motaferaghe: int = 120_000
     abshode_kartkhan: int = 120_000
+    motaferaghe_kartkhan: int = 120_000
 
 
 class ExpertPriceGapsIn(BaseModel):
     abshode_abshode: int
     abshode_motaferaghe: int
     abshode_kartkhan: int
+    motaferaghe_kartkhan: int
 
 
 class ExpertDeskOut(BaseModel):
