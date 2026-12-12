@@ -11,8 +11,8 @@ from app.schemas.price_cards import (
     SetCardOverrideIn,
     SetCardManualPriceIn,
     SetCardRoleCommissionIn,
-    MainDayPriceIn,
-    MainDayPriceOut,
+    MainCardSourceIn,
+    MainCardSourceOut,
 )
 from app.services import price_cards
 from app.ws_manager import manager
@@ -22,25 +22,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/admin/price-cards", tags=["admin-price-cards"])
 
 
-@router.get("/main-day-price", response_model=MainDayPriceOut)
-async def get_main_day_price(_admin=Depends(require_permission("prices"))):
-    return price_cards.main_day_price_state()
+@router.get("/main-card", response_model=MainCardSourceOut)
+async def get_main_card_source(_admin=Depends(require_permission("prices"))):
+    return price_cards.main_card_source_state()
 
 
-@router.put("/main-day-price", response_model=MainDayPriceOut)
-async def put_main_day_price(
-    payload: MainDayPriceIn,
+@router.put("/main-card", response_model=MainCardSourceOut)
+async def put_main_card_source(
+    payload: MainCardSourceIn,
     db: Session = Depends(get_db),
     _admin=Depends(require_permission("prices")),
 ):
     try:
-        state = price_cards.set_main_day_price(db, payload.enabled, payload.buy, payload.sell)
+        state = price_cards.set_main_card_source(db, payload.enabled, payload.item_id)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     try:
         await manager.broadcast_price(price_cards.build_broadcast_payload())
     except Exception:
-        logger.warning("immediate price broadcast after day-price save failed", exc_info=True)
+        logger.warning("immediate price broadcast after main-card save failed", exc_info=True)
     return state
 
 

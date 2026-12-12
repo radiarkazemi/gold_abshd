@@ -14,11 +14,11 @@ export const SPECIAL_SORT_ORDER = {
   [SPECIAL_MOTAFEREGHE_ID]: 61,
 };
 
-export function isMainCashCard(cardOrId) {
+export function isMainCashCard(cardOrId, mainId = MAIN_CASH_ITEM_ID) {
   const id = typeof cardOrId === "object" && cardOrId
     ? Number(cardOrId.goldbridge_item_id)
     : Number(cardOrId);
-  return id === MAIN_CASH_ITEM_ID;
+  return id === Number(mainId || MAIN_CASH_ITEM_ID);
 }
 
 export function isSpecialMirroredId(id) {
@@ -27,8 +27,8 @@ export function isSpecialMirroredId(id) {
 }
 
 /** User-pinned via sort_order (main daily is ranked separately). */
-export function isPinnedCard(card) {
-  if (!card || isMainCashCard(card)) return false;
+export function isPinnedCard(card, mainId = MAIN_CASH_ITEM_ID) {
+  if (!card || isMainCashCard(card, mainId)) return false;
   const so = Number(card.sort_order) || 0;
   return so > 0 && so <= PIN_SORT_MAX;
 }
@@ -49,19 +49,19 @@ export function unpinSortOrder(card) {
  * 5) other enabled/orderable
  * 6) the rest
  */
-export function priceCardRank(card) {
+export function priceCardRank(card, mainId = MAIN_CASH_ITEM_ID) {
   const id = Number(card?.goldbridge_item_id);
-  if (isMainCashCard(id)) return 0;
-  if (isPinnedCard(card)) return 1;
+  if (isMainCashCard(id, mainId)) return 0;
+  if (isPinnedCard(card, mainId)) return 1;
   if (id === SPECIAL_NAGHD_KARTKHAN_ID) return 2;
   if (id === SPECIAL_MOTAFEREGHE_ID) return 3;
   if (card?.is_enabled || card?.orderable_buy || card?.orderable_sell) return 4;
   return 5;
 }
 
-export function sortPriceCards(cards) {
+export function sortPriceCards(cards, mainId = MAIN_CASH_ITEM_ID) {
   return [...(cards || [])].sort((a, b) => {
-    const rank = priceCardRank(a) - priceCardRank(b);
+    const rank = priceCardRank(a, mainId) - priceCardRank(b, mainId);
     if (rank !== 0) return rank;
     const so = (Number(a.sort_order) || 0) - (Number(b.sort_order) || 0);
     if (so !== 0) return so;

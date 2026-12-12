@@ -1,4 +1,4 @@
-"""اصلی روز stays on the live source unless today's unofficial-holiday price is on."""
+"""اصلی روز stays on goldbridge 900000 unless today's exception picks another day card."""
 from types import SimpleNamespace
 from pathlib import Path
 import sys
@@ -8,11 +8,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app.services import price_cards
 from app.services.price_cards import DEFAULT_PRICE_SOURCE_ITEM_ID
 
+MONDAY = 1009
+
 
 def _source(**kwargs):
     defaults = dict(
         goldbridge_item_id=DEFAULT_PRICE_SOURCE_ITEM_ID,
-        display_name="اصلی روز",
+        display_name="نقدی یکشنبه",
         use_manual_price=False,
         manual_buy=None,
         manual_sell=None,
@@ -33,10 +35,10 @@ def _mota():
     )
 
 
-def _live(buy=12_000_000, sell=11_900_000):
+def _live(item_id, buy, sell, name):
     return {
-        "goldbridge_item_id": DEFAULT_PRICE_SOURCE_ITEM_ID,
-        "name": "اصلی روز",
+        "goldbridge_item_id": item_id,
+        "name": name,
         "type": 1,
         "buy": buy,
         "sell": sell,
@@ -49,67 +51,54 @@ def _live(buy=12_000_000, sell=11_900_000):
 def setup_function():
     price_cards._latest_items.clear()
     price_cards._manual_quotes.clear()
-    price_cards._day_override = None
-    price_cards._latest_items[DEFAULT_PRICE_SOURCE_ITEM_ID] = _live()
+    price_cards._main_card_choice = None
+    price_cards._latest_items[DEFAULT_PRICE_SOURCE_ITEM_ID] = _live(
+        DEFAULT_PRICE_SOURCE_ITEM_ID, 11_000_000, 10_900_000, "نقدی یکشنبه"
+    )
+    price_cards._latest_items[MONDAY] = _live(MONDAY, 20_000_000, 19_800_000, "نقدی دوشنبه")
 
 
-def test_normal_day_uses_the_live_source():
-    out = price_cards.resolve_effective_item(_source(), _live())
-    assert out["buy"] == 12_000_000
-    assert out["sell"] == 11_900_000
-    assert out["price_source"] == "live"
+def test_normal_day_keeps_the_source_main_card():
+    out = price_cards.resolve_effective_item(
+        _mota(), None, source_card=_source()
+    )
+    assert out["buy"] == 11_000_000
+    assert out["mirrored_from"] == DEFAULT_PRICE_SOURCE_ITEM_ID
+    assert price_cards.main_card_source_state()["active"] is False
 
 
-def test_today_override_replaces_the_main_card_and_motaferaghe():
-    price_cards._day_override = {
+def test_exception_makes_monday_the_main_source():
+    price_cards._main_card_choice = {
         "enabled": True,
         "date": price_cards._tehran_today(),
-        "buy": 20_000_000,
-        "sell": 19_800_000,
+        "item_id": MONDAY,
     }
-    main = price_cards.resolve_effective_item(_source(), _live())
-    assert main["buy"] == 20_000_000
-    assert main["sell"] == 19_800_000
-    assert main["price_source"] == "day_override"
-    mota = price_cards.resolve_effective_item(_mota(), None, source_card=_source())
-    assert mota["buy"] == 20_000_000
-    assert mota["sell"] == 20_000_000
-    assert mota["mirrored_source_mode"] == "day_override"
-
-
-def test_override_wins_over_a_saved_manual_price():
-    price_cards._day_override = {
-        "enabled": True,
-        "date": price_cards._tehran_today(),
-        "buy": 20_000_000,
-        "sell": 19_800_000,
-    }
-    card = _source(use_manual_price=True, manual_buy=5_000_000, manual_sell=4_900_000)
-    out = price_cards.resolve_effective_item(card, _live())
+    out = price_cards.resolve_effective_item(_mota(), None, source_card=_source())
     assert out["buy"] == 20_000_000
-    assert out["price_source"] == "day_override"
+    assert out["sell"] == 20_000_000
+    assert out["mirrored_from"] == MONDAY
+    state = price_cards.main_card_source_state()
+    assert state["active"] is True
+    assert state["item_id"] == MONDAY
 
 
-def test_yesterdays_override_does_not_apply():
-    price_cards._day_override = {
+def test_yesterdays_choice_does_not_apply():
+    price_cards._main_card_choice = {
         "enabled": True,
         "date": "2000-01-01",
-        "buy": 1,
-        "sell": 1,
+        "item_id": MONDAY,
     }
-    out = price_cards.resolve_effective_item(_source(), _live())
-    assert out["buy"] == 12_000_000
-    assert out["price_source"] == "live"
-    assert price_cards.main_day_price_state()["active"] is False
+    out = price_cards.resolve_effective_item(_mota(), None, source_card=_source())
+    assert out["buy"] == 11_000_000
+    assert price_cards.main_card_source_state()["active"] is False
 
 
-def test_turned_off_override_uses_the_live_source():
-    price_cards._day_override = {
+def test_turned_off_choice_uses_the_source_card():
+    price_cards._main_card_choice = {
         "enabled": False,
         "date": price_cards._tehran_today(),
-        "buy": 20_000_000,
-        "sell": 19_800_000,
+        "item_id": MONDAY,
     }
-    out = price_cards.resolve_effective_item(_source(), _live())
-    assert out["price_source"] == "live"
-    assert out["buy"] == 12_000_000
+    out = price_cards.resolve_effective_item(_mota(), None, source_card=_source())
+    assert out["mirrored_from"] == DEFAULT_PRICE_SOURCE_ITEM_ID
+    assert out["buy"] == 11_000_000
