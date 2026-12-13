@@ -3522,22 +3522,30 @@ def refresh_customer_groups(db: Session) -> None:
         logger.info("[tahesab] queued customer group refresh %s", oid)
 
 
-async def catchup_worker_loop() -> None:
-    """Bridge + direct: retry unsynced app users, then accepted orders."""
+def _catchup_tick() -> None:
     from app.db import SessionLocal
 
+    db = SessionLocal()
+    try:
+        sync_unsynced_users_to_tahesab(db)
+        sync_unsynced_accepted_orders(db)
+        refresh_customer_groups(db)
+    finally:
+        db.close()
+
+
+async def catchup_worker_loop() -> None:
+    """Bridge + direct: retry unsynced app users, then accepted orders.
+
+    The tick runs off the event loop so a long group replay cannot hold
+    POST /api/orders.
+    """
     poll = 20.0
     logger.info("[tahesab] catch-up worker started poll=%ss", poll)
     while True:
         try:
             if is_configured():
-                db = SessionLocal()
-                try:
-                    sync_unsynced_users_to_tahesab(db)
-                    sync_unsynced_accepted_orders(db)
-                    refresh_customer_groups(db)
-                finally:
-                    db.close()
+                await asyncio.to_thread(_catchup_tick)
         except Exception:
             logger.exception("[tahesab] catch-up worker tick failed")
         await asyncio.sleep(poll)

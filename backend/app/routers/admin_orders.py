@@ -149,17 +149,24 @@ async def ws_admin(
     websocket: WebSocket,
     token: str | None = Query(default=None),
     device_id: str | None = Query(default=None),
-    db: Session = Depends(get_db),
 ):
+    from app.db import SessionLocal
+
+    db = SessionLocal()
     try:
-        verify_admin_ws_token(token, device_id, db)
-    except HTTPException:
-        await websocket.close(code=4401)
-        return
+        try:
+            verify_admin_ws_token(token, device_id, db)
+        except HTTPException:
+            await websocket.close(code=4401)
+            return
+    finally:
+        db.close()
 
     await manager.connect_admin(websocket)
     try:
         while True:
             await websocket.receive_text()
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect_admin(websocket)

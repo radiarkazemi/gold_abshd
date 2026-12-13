@@ -358,7 +358,7 @@ export async function cancelMyOrder(orderId) {
 }
 
 export async function retryMyOrder(orderId) {
-  const res = await fetch(`${API_BASE}/api/my/orders/${orderId}/retry`, {
+  const res = await fetchOrderSubmit(`${API_BASE}/api/my/orders/${orderId}/retry`, {
     method: "POST",
     headers: { ...authHeaders() },
   });
@@ -370,7 +370,7 @@ export async function retryMyOrder(orderId) {
 }
 
 export async function retryMyOrderAtNewPrice(orderId) {
-  const res = await fetch(`${API_BASE}/api/my/orders/${orderId}/retry-new-price`, {
+  const res = await fetchOrderSubmit(`${API_BASE}/api/my/orders/${orderId}/retry-new-price`, {
     method: "POST",
     headers: { ...authHeaders() },
   });
@@ -423,8 +423,28 @@ export async function fetchMyLedger({ refresh = false } = {}) {
   return res.json();
 }
 
+const ORDER_SUBMIT_TIMEOUT_MS = 15000;
+
+function orderSubmitSignal() {
+  if (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function") {
+    return AbortSignal.timeout(ORDER_SUBMIT_TIMEOUT_MS);
+  }
+  return undefined;
+}
+
+async function fetchOrderSubmit(url, options) {
+  try {
+    return await fetch(url, { ...options, signal: orderSubmitSignal() });
+  } catch (e) {
+    if (e && (e.name === "TimeoutError" || e.name === "AbortError")) {
+      throw new Error("ارسال سفارش طول کشید. سفارش‌ها را ببینید؛ اگر ثبت نشده دوباره بفرستید.");
+    }
+    throw e;
+  }
+}
+
 export async function submitOrder({ goldbridgeItemId, side, amountType, value, description }) {
-  const res = await fetch(`${API_BASE}/api/orders`, {
+  const res = await fetchOrderSubmit(`${API_BASE}/api/orders`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...authHeaders() },
     body: JSON.stringify({

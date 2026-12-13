@@ -2,11 +2,17 @@
 مدیریت اتصالات WebSocket - برای پخش زنده قیمت به همه کلاینت‌ها
 و اطلاع‌رسانی به کلاینت مربوطه وقتی سفارشش accept/reject شد.
 """
-from fastapi import WebSocket
-from typing import List
+import asyncio
 import json
+from typing import List
+
+from fastapi import WebSocket
 
 from app.obfuscation import encode_payload
+
+# A quiet phone stops reading the socket. send_text then waits on the TCP
+# window and, on this one worker, every new order waits with it.
+SEND_TIMEOUT_SECONDS = 2.0
 
 
 class ConnectionManager:
@@ -31,14 +37,7 @@ class ConnectionManager:
         src/utils/payloadCodec.js.
         """
         payload = json.dumps({"payload": encode_payload(price_data)})
-        dead = []
-        for conn in self.price_connections:
-            try:
-                await conn.send_text(payload)
-            except Exception:
-                dead.append(conn)
-        for d in dead:
-            self.disconnect_price(d)
+        await _fanout(self.price_connections, payload, self.disconnect_price)
 
     # --- اتصال ادمین (برای دریافت سفارش‌های جدید به صورت زنده) ---
     async def connect_admin(self, ws: WebSocket):
@@ -50,14 +49,11 @@ class ConnectionManager:
             self.admin_connections.remove(ws)
 
     async def broadcast_to_admins(self, data: dict):
-        dead = []
-        for conn in self.admin_connections:
-            try:
-                await conn.send_text(json.dumps(data, default=str))
-            except Exception:
-                dead.append(conn)
-        for d in dead:
-            self.disconnect_admin(d)
+        await _fanout(
+            self.admin_connections,
+            json.dumps(data, default=str),
+            self.disconnect_admin,
+        )
 
     async def broadcast_site_event(self, data: dict):
         """
@@ -65,15 +61,29 @@ class ConnectionManager:
         updates). Sent as clear JSON with a `type` field so the frontend
         can distinguish them from obfuscated price frames.
         """
-        payload = json.dumps(data, default=str)
-        dead = []
-        for conn in self.price_connections:
-            try:
-                await conn.send_text(payload)
-            except Exception:
-                dead.append(conn)
-        for d in dead:
-            self.disconnect_price(d)
+        await _fanout(
+            self.price_connections,
+            json.dumps(data, default=str),
+            self.disconnect_price,
+        )
+
+
+async def _send_text(conn: WebSocket, payload: str) -> bool:
+    try:
+        await asyncio.wait_for(conn.send_text(payload), timeout=SEND_TIMEOUT_SECONDS)
+        return True
+    except Exception:
+        return False
+
+
+async def _fanout(conns: list, payload: str, disconnect) -> None:
+    targets = list(conns)
+    if not targets:
+        return
+    results = await asyncio.gather(*(_send_text(conn, payload) for conn in targets))
+    for conn, ok in zip(targets, results):
+        if not ok:
+            disconnect(conn)
 
 
 manager = ConnectionManager()

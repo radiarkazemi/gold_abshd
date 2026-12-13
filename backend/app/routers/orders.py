@@ -107,8 +107,9 @@ async def submit_order(
     )
 
     payload = order_to_dict(db, order)
-    await manager.broadcast_to_admins({"type": "new_order", "order": payload})
-    # FCM/web-push can take several seconds; do not block the customer POST.
+    # Admin sockets and web-push run after the response. A quiet admin
+    # phone must not keep this POST on «در حال ارسال…».
+    background_tasks.add_task(manager.broadcast_to_admins, {"type": "new_order", "order": payload})
     background_tasks.add_task(admin_push.notify_new_order_isolated, payload)
 
     return order_to_customer_out(order)
@@ -151,13 +152,17 @@ async def my_order_detail(
 @router.post("/api/my/orders/{order_id}/cancel", response_model=OrderOut)
 async def cancel_my_order(
     order_id: str,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     order = cancel_order_db(db, order_id, current_user.id)
-    # Let the admin dashboard drop this card immediately instead of
-    # waiting for the next poll tick.
-    await manager.broadcast_to_admins({"type": "order_updated", "order": order_to_dict(db, order)})
+    # Let the admin dashboard drop this card on the next tick of the
+    # loop, without holding this response on a quiet admin socket.
+    background_tasks.add_task(
+        manager.broadcast_to_admins,
+        {"type": "order_updated", "order": order_to_dict(db, order)},
+    )
     return order_to_customer_out(order)
 
 
@@ -175,7 +180,7 @@ async def retry_my_order(
     """
     order = retry_pending_order_db(db, order_id, current_user.id)
     payload = order_to_dict(db, order)
-    await manager.broadcast_to_admins({"type": "new_order", "order": payload})
+    background_tasks.add_task(manager.broadcast_to_admins, {"type": "new_order", "order": payload})
     background_tasks.add_task(admin_push.notify_new_order_isolated, payload)
     return order_to_customer_out(order)
 
@@ -204,7 +209,7 @@ async def retry_my_order_at_new_price(
     require_kyc_approved(current_user)
     order = resubmit_order_at_new_price_db(db, order_id, current_user)
     payload = order_to_dict(db, order)
-    await manager.broadcast_to_admins({"type": "new_order", "order": payload})
+    background_tasks.add_task(manager.broadcast_to_admins, {"type": "new_order", "order": payload})
     background_tasks.add_task(admin_push.notify_new_order_isolated, payload)
     return order_to_customer_out(order)
 
