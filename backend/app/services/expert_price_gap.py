@@ -1,10 +1,10 @@
 """How far a pair may sit from the aligned مظنه and still be accepted.
 
-The number is تومان on the مثقال. A buy may be this much below the
-aligned price, and a sell this much above it. آبشده به آبشده is one
-number for both directions. آبشده به متفرقه is the sell-side pair.
-آبشده به کارتخوان is the buy-side pair. متفرقه به کارتخوان pairs a
-scrap sell with a card buy.
+The number is تومان on the مثقال, and it limits only a move against
+the shop. A later price in the shop's favor has no ceiling. آبشده به
+آبشده is one number for both directions. آبشده به متفرقه is the
+scrap-sell pair. کارتخوان به آبشده pairs a card sale with an آبشده
+buy. کارتخوان به متفرقه pairs a card sale with a scrap buy.
 """
 from datetime import datetime
 
