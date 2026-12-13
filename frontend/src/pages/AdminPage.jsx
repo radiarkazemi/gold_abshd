@@ -81,6 +81,7 @@ function AdminPanel({ onLogout, identity }) {
   const [orders, setOrders] = useState([]);
   const [filter, setFilter] = useState("pending");
   const [connected, setConnected] = useState(false);
+  const connectedRef = useRef(false);
   const [busyId, setBusyId] = useState(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [kycPendingCount, setKycPendingCount] = useState(0);
@@ -96,6 +97,7 @@ function AdminPanel({ onLogout, identity }) {
   const visibleOrders = orders.filter((order) => shouldShowInOrdersTable(order, filter));
   const filterRef = useRef(filter);
   filterRef.current = filter;
+  connectedRef.current = connected;
   const reloadGen = useRef(0);
   const droppedAt = useRef(new Map());
   const dateFilteredOrders = visibleOrders.filter((o) => {
@@ -236,6 +238,16 @@ function AdminPanel({ onLogout, identity }) {
     function onSwMessage(event) {
       const msg = event.data || {};
       if (msg.type !== "ADMIN_PUSH_ALERT") return;
+      // The live panel already showed its own alert. Skip a second banner
+      // while that window is on screen; still refresh the queue.
+      if (msg.panelOnScreen && document.visibilityState === "visible" && connectedRef.current) {
+        if (msg.kind === "new_kyc") refreshKycPendingCount();
+        else {
+          refreshPendingCount();
+          reload(filterRef.current);
+        }
+        return;
+      }
       unlockNotificationAudio();
       const isKyc = msg.kind === "new_kyc";
       if (isKyc) {

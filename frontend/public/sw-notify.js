@@ -151,6 +151,15 @@ function notifyClients(message) {
   });
 }
 
+/** The admin panel is already on screen, so the Windows corner card is a second alert. */
+function adminPanelIsOnScreen(clients) {
+  return (clients || []).some((client) => {
+    const href = String((client && client.url) || "");
+    if (!href.includes("/admin")) return false;
+    return client.visibilityState === "visible" || client.focused === true;
+  });
+}
+
 /**
  * Brief-mode popup: rich notification with actions + image so Android
  * heads-up / Samsung "brief" style shows a card, not sound-only.
@@ -226,22 +235,26 @@ self.addEventListener("push", (event) => {
 
   event.waitUntil(
     (async () => {
-      // Show the banner first. Waiting on open tabs before this made the
-      // alert feel late when a client was frozen.
-      const shown = showAdminNotification(payload.title || "آبشده قصر طلا", {
-        body: payload.body || "اعلان جدید از پنل مدیریت",
-        tag: payload.tag || `${kind}-audible-${Date.now()}`,
-        icon: payload.icon || "/gt-icon-192.png",
-        badge: payload.badge || "/gt-icon-192.png",
-        image: payload.image || payload.icon || "/gt-icon-192.png",
-        vibrate: payload.vibrate,
-        data: { ...(payload.data || {}), type: kind, url: ADMIN_PATH },
-        silent: false,
-        sound: soundPath,
-        requireInteraction: true,
-        renotify: true,
-      });
       const clients = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      // The open panel already shows its own alert. A Chrome card in the
+      // corner is the second notification. Keep the card for a minimized
+      // or closed window, where that panel is not on screen.
+      const onScreen = adminPanelIsOnScreen(clients);
+      if (!onScreen) {
+        await showAdminNotification(payload.title || "آبشده قصر طلا", {
+          body: payload.body || "اعلان جدید از پنل مدیریت",
+          tag: payload.tag || `${kind}-audible-${Date.now()}`,
+          icon: payload.icon || "/gt-icon-192.png",
+          badge: payload.badge || "/gt-icon-192.png",
+          image: payload.image || payload.icon || "/gt-icon-192.png",
+          vibrate: payload.vibrate,
+          data: { ...(payload.data || {}), type: kind, url: ADMIN_PATH },
+          silent: false,
+          sound: soundPath,
+          requireInteraction: true,
+          renotify: true,
+        });
+      }
       for (const client of clients) {
         try {
           client.postMessage({
@@ -250,12 +263,12 @@ self.addEventListener("push", (event) => {
             title: payload.title,
             body: payload.body,
             data: payload.data,
+            panelOnScreen: onScreen,
           });
         } catch {
           /* ignore */
         }
       }
-      await shown;
     })()
   );
 });
