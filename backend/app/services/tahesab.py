@@ -1153,6 +1153,7 @@ def parse_moshtari_detail_rows(payload: Any) -> list[dict[str, Any]]:
 
 
 ABSHODE_SELLERS_REF = "abshode-sellers"
+CUSTOMER_GROUPS_REF = "customer-groups"
 MOSHTARI_LOOKUP_REF = "moshtari-lookup"
 MANDE_LOOKUP_REF = "mande-lookup"
 GOROOH_LIST_REF = "gorooh-list"
@@ -1480,10 +1481,13 @@ def assign_user_tahesab_group(db: Session, user, group_name: str | None) -> bool
 
 
 def apply_customer_groups(db: Session, payload: Any) -> int:
-    """Fill an empty app category from the group already stored on that Tahesab customer.
+    """Point each app user at the category named by their current Tahesab group.
 
-    A customer who already has a category keeps it. بازخوانی must not move
-    همکار، خانگی، or any other category that was registered for them.
+    A group that matches an existing category replaces the one on the user,
+    so a move from اپلیکیشن to همکار ویترین دار shows up on the next list.
+    اپلیکیشن itself is only the bookkeeping bucket, so a customer still in
+    that bucket keeps whatever category the app already has. A group with
+    no category is left alone, and the category's fees are never edited.
     """
     from app.models_db import User
 
@@ -1504,7 +1508,7 @@ def apply_customer_groups(db: Session, payload: Any) -> int:
         if role is None:
             continue
         for user in users:
-            if user.role_id:
+            if user.role_id == role.id:
                 continue
             user.role_id = role.id
             db.add(user)
@@ -2726,6 +2730,11 @@ def apply_bridge_result(db: Session, job, result: dict[str, Any]) -> None:
         apply_abshode_sellers_payload(db, result or {})
         return
 
+    if job.ref_type == CUSTOMER_GROUPS_REF:
+        apply_customer_groups(db, result or {})
+        _drop_older_customer_group_jobs(db, keep_id=job.id)
+        return
+
     if job.ref_type == GOROOH_LIST_REF or method == "dolistgorooh":
         names = group_names_from_gorooh_payload(result or {})
         if names:
@@ -3407,6 +3416,95 @@ def sync_unsynced_accepted_orders(db: Session, limit: int = 50) -> int:
     return n
 
 
+def _customer_groups_job_pending(db: Session) -> bool:
+    from app.models_db import TahesabOutbox
+
+    return (
+        db.query(TahesabOutbox)
+        .filter(
+            TahesabOutbox.ref_type == CUSTOMER_GROUPS_REF,
+            TahesabOutbox.status.in_(("pending", "claimed")),
+        )
+        .first()
+        is not None
+    )
+
+
+def replay_richest_customer_groups(db: Session, *, limit: int = 30) -> int:
+    """Apply the fullest customer list already stored, without waiting for Tahesab."""
+    from app.models_db import TahesabOutbox
+
+    jobs = (
+        db.query(TahesabOutbox)
+        .filter(TahesabOutbox.method == "DoListMoshtari", TahesabOutbox.status == "done")
+        .order_by(TahesabOutbox.updated_at.desc())
+        .limit(limit)
+        .all()
+    )
+    best: Any = None
+    best_n = 0
+    for job in jobs:
+        try:
+            data = json.loads(job.result_json or "null")
+        except json.JSONDecodeError:
+            continue
+        named = sum(1 for row in parse_moshtari_detail_rows(data) if row.get("group_name"))
+        if named > best_n:
+            best_n = named
+            best = data
+    if best is None:
+        return 0
+    return apply_customer_groups(db, best)
+
+
+def _drop_older_customer_group_jobs(db: Session, *, keep_id: str) -> None:
+    """Keep one full customer list. A refresh every few seconds must not fill the table."""
+    from app.models_db import TahesabOutbox
+
+    stale = (
+        db.query(TahesabOutbox)
+        .filter(
+            TahesabOutbox.ref_type == CUSTOMER_GROUPS_REF,
+            TahesabOutbox.status == "done",
+            TahesabOutbox.id != keep_id,
+        )
+        .all()
+    )
+    if not stale:
+        return
+    for row in stale:
+        db.delete(row)
+    db.commit()
+
+
+def refresh_customer_groups(db: Session) -> None:
+    """Pull every customer's group and apply it.
+
+    The bridge agent polls every couple of seconds, so a group saved in
+    Tahesab is queued on this tick and applied as soon as that list returns.
+    The last stored list is applied first, which covers a change that arrived
+    before this process started.
+    """
+    if not is_configured():
+        return
+    try:
+        replay_richest_customer_groups(db)
+    except Exception:
+        logger.exception("[tahesab] replay customer groups failed")
+    if not is_bridge_mode() or _customer_groups_job_pending(db):
+        return
+    oid = enqueue_method(
+        db,
+        "DoListMoshtari",
+        [1, 50000],
+        ref_type=CUSTOMER_GROUPS_REF,
+        ref_id="groups",
+    )
+    if oid:
+        db.commit()
+        logger.info("[tahesab] queued customer group refresh %s", oid)
+
+
 async def catchup_worker_loop() -> None:
     """Bridge + direct: retry unsynced app users, then accepted orders."""
     from app.db import SessionLocal
@@ -3420,6 +3518,7 @@ async def catchup_worker_loop() -> None:
                 try:
                     sync_unsynced_users_to_tahesab(db)
                     sync_unsynced_accepted_orders(db)
+                    refresh_customer_groups(db)
                 finally:
                     db.close()
         except Exception:

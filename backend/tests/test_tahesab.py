@@ -1157,12 +1157,18 @@ def test_refresh_keeps_categories_already_on_customers():
     assert deleted_fees == []
 
 
-def test_customer_list_matches_existing_categories_only():
+def test_customer_list_follows_the_tahesab_group():
     seller_n, seller_role, seller_created = _apply_one_group(
         1032, "آبشده فروشان", "old-seller", ["آبشده فروشان", "همکار ویترین دار", "کاربر خانگی"]
     )
     home_n, home_role, home_created = _apply_one_group(
         2001, "کاربر خانگی", "old-home", ["آبشده فروشان", "همکار ویترین دار", "کاربر خانگی"]
+    )
+    moved_n, moved_role, moved_created = _apply_one_group(
+        1029, "همکار ويترين دار", "role-اپليكيشن", ["اپليكيشن", "همکار ویترین دار"]
+    )
+    same_n, same_role, same_created = _apply_one_group(
+        1010, "همکار ویترین دار", "role-همکار ویترین دار", ["همکار ویترین دار"]
     )
     default_n, default_role, default_created = _apply_one_group(
         3001, "اپلیکیشن", "kept-home", ["همکار ویترین دار", "کاربر خانگی"]
@@ -1170,8 +1176,10 @@ def test_customer_list_matches_existing_categories_only():
     unknown_n, unknown_role, unknown_created = _apply_one_group(
         4001, "صندوق", "kept-vitrin", ["همکار ویترین دار", "کاربر خانگی"]
     )
-    assert seller_n == 0 and seller_role == "old-seller" and seller_created == []
-    assert home_n == 0 and home_role == "old-home" and home_created == []
+    assert seller_n == 1 and seller_role == "role-آبشده فروشان" and seller_created == []
+    assert home_n == 1 and home_role == "role-کاربر خانگی" and home_created == []
+    assert moved_n == 1 and moved_role == "role-همکار ویترین دار" and moved_created == []
+    assert same_n == 0 and same_role == "role-همکار ویترین دار" and same_created == []
     assert default_n == 0 and default_role == "kept-home" and default_created == []
     assert unknown_n == 0 and unknown_role == "kept-vitrin" and unknown_created == []
 
@@ -2039,6 +2047,33 @@ def test_seller_list_is_every_member_of_abshode_forosh():
     sellers = tahesab.sellers_from_moshtari_payload(payload)
     assert {row["code"] for row in sellers} == {15, 18}
     assert all(row["group_name"] for row in sellers)
+
+
+@patch("app.services.tahesab.enqueue_method", return_value="outbox-groups")
+def test_customer_group_refresh_queues_the_full_list(mock_enqueue):
+    tahesab.settings.TAHESAB_MODE = "bridge"
+    tahesab.settings.TAHESAB_ENABLED = True
+    db = MagicMock()
+    db.query.return_value.filter.return_value.order_by.return_value.limit.return_value.all.return_value = []
+    db.query.return_value.filter.return_value.first.return_value = None
+    tahesab.refresh_customer_groups(db)
+    mock_enqueue.assert_called_once()
+    assert mock_enqueue.call_args[0][1] == "DoListMoshtari"
+    assert mock_enqueue.call_args[0][2] == [1, 50000]
+    assert mock_enqueue.call_args.kwargs["ref_type"] == "customer-groups"
+    db.commit.assert_called()
+
+
+@patch("app.services.tahesab.apply_customer_groups", return_value=2)
+def test_customer_groups_ack_applies_and_drops_older_lists(mock_apply):
+    job = SimpleNamespace(method="DoListMoshtari", ref_type="customer-groups", ref_id="groups", id="new")
+    older = SimpleNamespace(id="old")
+    db = MagicMock()
+    db.query.return_value.filter.return_value.all.return_value = [older]
+    tahesab.apply_bridge_result(db, job, {"DoListMoshtari": [{"Code": 1, "GoroupName": "همکار"}]})
+    mock_apply.assert_called_once()
+    db.delete.assert_called_once_with(older)
+    db.commit.assert_called()
 
 
 @patch("app.services.tahesab.enqueue_method", return_value="outbox-1")
