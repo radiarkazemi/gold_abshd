@@ -880,6 +880,32 @@ def test_tick_does_not_accept_after_the_countdown():
         patch.object(expert_bot, "public_state", return_value={"enabled": True}),
         patch.object(expert_bot, "decide_order") as decide,
     ):
+        expert_bot.drain_bot_accepts()
         expert_bot._tick(DB())
     decide.assert_called_once()
     assert decide.call_args.args[1] == "fresh"
+    assert expert_bot.drain_bot_accepts() == ["fresh"]
+
+
+def test_bot_accept_notifies_the_admin_orders_page():
+    import asyncio
+    from unittest.mock import AsyncMock, MagicMock
+
+    expert_bot.drain_bot_accepts()
+    expert_bot.note_bot_accept("order-9")
+    order = SimpleNamespace(id="order-9")
+    db = MagicMock()
+    db.query.return_value.filter.return_value.all.return_value = [order]
+    manager = MagicMock()
+    manager.broadcast_to_admins = AsyncMock()
+    with (
+        patch("app.db.SessionLocal", return_value=db),
+        patch("app.services.orders.order_to_dict", return_value={"id": "order-9", "status": "accepted"}),
+        patch("app.ws_manager.manager", manager),
+    ):
+        asyncio.run(expert_bot._broadcast_bot_accepts())
+    manager.broadcast_to_admins.assert_awaited_once_with(
+        {"type": "order_updated", "order": {"id": "order-9", "status": "accepted"}}
+    )
+    db.close.assert_called_once()
+    assert expert_bot.drain_bot_accepts() == []

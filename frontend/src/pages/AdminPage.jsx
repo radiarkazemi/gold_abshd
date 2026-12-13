@@ -31,7 +31,7 @@ import AdminNotifyBanner from "../components/AdminNotifyBanner";
 import AdminInstallBar from "../components/AdminInstallBar";
 import { orderGoldWeight, orderTotalMoney, summarizeOrders } from "../utils/orderCalc";
 import { formatCashStatus } from "../utils/balanceFormat";
-import { remainingFromOrder } from "../utils/orderCountdown";
+import { shouldShowInOrdersTable, withoutStuckRequests } from "../utils/adminOrderQueue";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
 
 function fa(n, opts) {
@@ -72,11 +72,6 @@ function todayIso() {
   return new Date().toISOString().slice(0, 10);
 }
 
-function shouldShowInOrdersTable(order) {
-  if (order.status !== "pending") return true;
-  return remainingFromOrder(order) > 0;
-}
-
 function AdminPanel({ onLogout, identity }) {
   const [tab, setTab] = useState(
     identity.is_super || (identity.permissions || []).includes("dashboard")
@@ -98,7 +93,11 @@ function AdminPanel({ onLogout, identity }) {
   const [dateFrom, setDateFrom] = useState(todayIso());
   const [dateTo, setDateTo] = useState(todayIso());
   const [liveCards, setLiveCards] = useState([]);
-  const visibleOrders = orders.filter(shouldShowInOrdersTable);
+  const visibleOrders = orders.filter((order) => shouldShowInOrdersTable(order, filter));
+  const filterRef = useRef(filter);
+  filterRef.current = filter;
+  const reloadGen = useRef(0);
+  const droppedAt = useRef(new Map());
   const dateFilteredOrders = visibleOrders.filter((o) => {
     const d = o.created_at.slice(0, 10);
     if (dateFrom && d < dateFrom) return false;
@@ -129,11 +128,19 @@ function AdminPanel({ onLogout, identity }) {
     }
   }, [filter]);
 
-  async function reload(currentFilter = filter) {
+  function dropDecided(orderId) {
+    droppedAt.current.set(orderId, Date.now());
+    setOrders((list) => list.filter((order) => order.id !== orderId));
+  }
+
+  async function reload(currentFilter = filterRef.current) {
+    const gen = ++reloadGen.current;
     try {
       const data = await fetchOrders(currentFilter || undefined);
-      setOrders(data);
+      if (gen !== reloadGen.current) return;
+      setOrders(withoutStuckRequests(data, droppedAt.current));
     } catch (e) {
+      if (gen !== reloadGen.current) return;
       if (e.message === "ADMIN_SESSION_EXPIRED") {
         onLogout();
         return;
@@ -237,7 +244,7 @@ function AdminPanel({ onLogout, identity }) {
       } else {
         playNotificationSound();
         refreshPendingCount();
-        reload(filter);
+        reload(filterRef.current);
       }
       showNotifyBanner({
         kind: isKyc ? "kyc" : "order",
@@ -285,8 +292,19 @@ function AdminPanel({ onLogout, identity }) {
         return;
       }
 
-      // order events: refresh the current orders view + pending badge
-      reload(filter);
+      // A decided request leaves the queue immediately. A slower refresh
+      // that still lists it as pending must not put the row back.
+      if (message?.order?.id && message.order.status === "pending") {
+        droppedAt.current.delete(message.order.id);
+      } else if (
+        message?.type === "order_updated" &&
+        message.order?.id &&
+        message.order.status &&
+        message.order.status !== "pending"
+      ) {
+        dropDecided(message.order.id);
+      }
+      reload(filterRef.current);
       refreshPendingCount();
 
       if (message?.type === "new_order") {
@@ -321,15 +339,28 @@ function AdminPanel({ onLogout, identity }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
 
+  useEffect(() => {
+    if (tab !== "orders") return undefined;
+    const id = setInterval(() => {
+      reload(filterRef.current);
+      refreshPendingCount();
+    }, 4000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab]);
+
   async function handleDecision(orderId, status) {
     setBusyId(orderId);
+    dropDecided(orderId);
     try {
       await decideOrder(orderId, status);
-      await reload(filter);
+      await reload(filterRef.current);
       refreshPendingCount();
     } catch (e) {
+      droppedAt.current.delete(orderId);
       console.error(e);
       alert("عملیات با خطا مواجه شد.");
+      await reload(filterRef.current);
     } finally {
       setBusyId(null);
     }
