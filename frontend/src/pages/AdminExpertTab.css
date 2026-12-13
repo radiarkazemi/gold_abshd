@@ -718,6 +718,21 @@
   gap: 6px;
 }
 
+.expert-card__remain {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text-faint);
+}
+
+.expert-card__remain .is-neg {
+  color: var(--expert-orange);
+}
+
 .expert-card__hedged {
   margin: 0;
   font-size: 11px;

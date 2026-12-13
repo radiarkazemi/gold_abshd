@@ -33,7 +33,7 @@ import { orderGoldWeight, orderTotalMoney, summarizeOrders } from "../utils/orde
 import { formatCashStatus } from "../utils/balanceFormat";
 import { shouldShowInOrdersTable, withoutStuckRequests } from "../utils/adminOrderQueue";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
-import { lacksShopBalance, shopBalanceTitle } from "../utils/accountBalance";
+import { lacksShopBalance } from "../utils/accountBalance";
 
 function fa(n, opts) {
   return Number(n).toLocaleString("fa-IR", opts);
@@ -518,7 +518,7 @@ function AdminPanel({ onLogout, identity }) {
                         </span>
                         {order.is_manual && <span className="manual-order-tag">دستی</span>}
                         {lacksShopBalance(order) && (
-                          <span className="order-balance-tag" title={shopBalanceTitle(order)}>بدون مانده</span>
+                          <span className="order-balance-tag">تراز منفی</span>
                         )}
                         {priceMove && <span className="order-price-changed-tag">قیمت تغییر کرد</span>}
                       </td>

@@ -4,12 +4,12 @@ import { fetchOrders, fetchOrderCount, decideOrder, fetchAdminUsers, fetchTradin
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
-import { lacksShopBalance, shopBalanceTitle } from "../utils/accountBalance";
+import { lacksShopBalance, shopBalanceParts } from "../utils/accountBalance";
 
 const SIDE_LABEL = { buy: "خرید مشتری از ما", sell: "فروش مشتری به ما" };
 
-function fa(n) {
-  return Number(n).toLocaleString("fa-IR");
+function fa(n, opts) {
+  return Number(n).toLocaleString("fa-IR", opts);
 }
 
 function formatValue(order) {
@@ -150,6 +150,7 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
 
   function renderPendingCard(order) {
     const priceMove = orderPriceChangeLabel(order, liveCards);
+    const remain = shopBalanceParts(order);
     return (
       <div key={order.id} className={`order-card order-card--${order.side}`}>
         <div className="order-card__top">
@@ -158,7 +159,7 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
           </span>
           {order.is_manual && <span className="manual-order-tag">دستی</span>}
           {lacksShopBalance(order) && (
-            <span className="order-balance-tag" title={shopBalanceTitle(order)}>بدون مانده</span>
+            <span className="order-balance-tag">تراز منفی</span>
           )}
           {priceMove && <span className="order-price-changed-tag">قیمت تغییر کرد</span>}
           <div className="order-card__top-meta">
@@ -173,6 +174,19 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
               {order.customer_name || "بدون نام"} #{order.customer_code}
             </span>
           </div>
+          {remain && (
+            <div className="order-card__row">
+              <span className="order-card__label">مانده</span>
+              <span className="order-card__value order-balance-figures">
+                <span className={remain.gold < 0 ? "is-neg" : ""}>
+                  {fa(remain.gold, { maximumFractionDigits: 3 })} گرم۱۸
+                </span>
+                <span className={remain.cash < 0 ? "is-neg" : ""}>
+                  {fa(Math.round(remain.cash))} ت
+                </span>
+              </span>
+            </div>
+          )}
           <div className="order-card__row">
             <span className="order-card__label">وزن طلا</span>
             <span className="order-card__value">{fa(orderGoldWeight(order), { maximumFractionDigits: 3 })} گرم۱۸</span>
