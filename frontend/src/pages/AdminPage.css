@@ -2369,6 +2369,16 @@
   white-space: nowrap;
 }
 
+.order-balance-figures {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+
+.order-balance-figures .is-neg {
+  color: var(--sell-bright, var(--sell));
+}
+
 .order-card__status--cancelled,
 .history-card__status--cancelled {
   background: rgba(255, 255, 255, 0.08);

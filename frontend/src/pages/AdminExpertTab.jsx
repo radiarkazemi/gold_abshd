@@ -19,7 +19,7 @@ import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
 import { remainingFromOrder } from "../utils/orderCountdown";
-import { lacksShopBalance, shopBalanceTitle } from "../utils/accountBalance";
+import { lacksShopBalance, shopBalanceParts } from "../utils/accountBalance";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -306,6 +306,7 @@ function CompactOrderCard({
   const uncovered = openHedge > 1e-6;
   const held = Boolean(botHeld);
   const quote = order.mesghal17_price_at_submit;
+  const remain = shopBalanceParts(order);
   return (
     <article
       className={`expert-card expert-card--${order.side}${uncovered ? " expert-card--uncovered" : ""}${held ? " expert-card--held" : ""}`}
@@ -336,11 +337,19 @@ function CompactOrderCard({
               {order.customer_name || "بدون نام"} #{order.customer_code}
             </span>
             {lacksShopBalance(order) && (
-              <span className="expert-pill expert-pill--empty" title={shopBalanceTitle(order)}>
-                بدون مانده
-              </span>
+              <span className="expert-pill expert-pill--empty">تراز منفی</span>
             )}
           </strong>
+          {remain && (
+            <span className="expert-card__remain">
+              <span className={remain.gold < 0 ? "is-neg" : ""}>
+                {fa(remain.gold, { maximumFractionDigits: 3 })} گرم
+              </span>
+              <span className={remain.cash < 0 ? "is-neg" : ""}>
+                {fa(Math.round(remain.cash))} ت
+              </span>
+            </span>
+          )}
         </div>
         <div>
           <span className="expert-card__label">{isMotaferaghe ? "وزن عیار ۷۵۰" : "وزن"}</span>

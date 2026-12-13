@@ -10,10 +10,14 @@ function isPositive(value) {
   return Number.isFinite(n) && n > 1e-6;
 }
 
-export function shopBalanceTitle(order) {
-  const gold = Number(order?.customer_gold_balance);
-  const cash = Number(order?.customer_cash_balance);
-  const goldText = Number.isFinite(gold) ? gold.toLocaleString("fa-IR", { maximumFractionDigits: 3 }) : "۰";
-  const cashText = Number.isFinite(cash) ? Math.round(cash).toLocaleString("fa-IR") : "۰";
-  return `طلا ${goldText} گرم · پول ${cashText} تومان`;
+/** Gold weight and cash مانده. Null when the order has no balance fields. */
+export function shopBalanceParts(order) {
+  if (!order) return null;
+  if (order.customer_gold_balance == null && order.customer_cash_balance == null) return null;
+  const gold = Number(order.customer_gold_balance);
+  const cash = Number(order.customer_cash_balance);
+  return {
+    gold: Number.isFinite(gold) ? gold : 0,
+    cash: Number.isFinite(cash) ? cash : 0,
+  };
 }
