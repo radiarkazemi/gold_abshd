@@ -349,16 +349,15 @@ function Install-BridgeAutostart {{
     $dir = Join-Path $env:LOCALAPPDATA 'GhasrTala'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $batPath = Join-Path $dir 'Tahesab-Sync-GhasrTala.bat'
+    $startPath = Join-Path $dir 'startup.ps1'
     $wc = New-Object System.Net.WebClient
     $wc.DownloadFile("$BridgeBase/api/tahesab-bridge/agent.bat", $batPath)
+    $wc.DownloadFile("$BridgeBase/api/tahesab-bridge/startup.ps1", $startPath)
     $wc.Dispose()
-    $tr = '"' + $batPath + '"'
-    & schtasks.exe /Create /TN "GhasrTala-Tahesab-Sync" /TR $tr /SC ONLOGON /RL LIMITED /F | Out-Null
-    if ($LASTEXITCODE -eq 0) {{
-      Write-Host "Autostart ready: at Windows sign-in this window waits, then syncs when Tahesab opens."
-    }}
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $startPath -Install
+    Write-Host "Startup ready: the bridge window opens when Tahesab's API starts."
   }} catch {{
-    Write-Host "Autostart was not registered. This window still syncs while it is open."
+    Write-Host "Startup was not registered. This window still syncs while it is open."
   }}
 }}
 
@@ -845,52 +844,165 @@ goto loop
     return _bat_download("Tahesab-Sync-GhasrTala.bat", content)
 
 
+_STARTUP_PS1 = r"""# Hidden watcher. Opens the sync window when Tahesab's local API is listening.
+param([switch]$Install)
+$ErrorActionPreference = "Continue"
+$ProgressPreference = "SilentlyContinue"
+
+$Dir = Join-Path $env:LOCALAPPDATA "GhasrTala"
+$Bat = Join-Path $Dir "Tahesab-Sync-GhasrTala.bat"
+$Vbs = Join-Path $Dir "start-bridge-watch.vbs"
+$Task = "GhasrTala-Tahesab-Sync"
+
+function Install-BridgeWatch {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $ps1 = $PSCommandPath
+  if (-not $ps1) { $ps1 = Join-Path $Dir "startup.ps1" }
+  $q = [char]34
+  $qq = $q + $q
+  $vbsText = @(
+    "Set sh = CreateObject($q" + "Wscript.Shell$q)"
+    "sh.Run $q" + "powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File $qq$ps1$qq$q, 0, False"
+  ) -join "`r`n"
+  Set-Content -Path $Vbs -Value $vbsText -Encoding ASCII
+  $startupDir = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Startup"
+  New-Item -ItemType Directory -Force -Path $startupDir | Out-Null
+  Copy-Item -Force $Vbs (Join-Path $startupDir "GhasrTala-Tahesab-Sync.vbs")
+  & schtasks.exe /Delete /TN $Task /F | Out-Null
+  $tr = 'wscript.exe //B //Nologo "' + $Vbs + '"'
+  & schtasks.exe /Create /TN $Task /TR $tr /SC ONLOGON /RL LIMITED /F | Out-Null
+  if ($LASTEXITCODE -ne 0) {
+    Write-Host "Task Scheduler was not updated. The Startup folder entry is in place."
+  } else {
+    Write-Host "Startup registered. The bridge opens when Tahesab's API starts."
+  }
+}
+
+if ($Install) {
+  Install-BridgeWatch
+  exit 0
+}
+
+$watch = New-Object System.Threading.Mutex($false, "GhasrTalaTahesabBridgeWatch")
+$owned = $false
+try {
+  $owned = $watch.WaitOne(0)
+} catch [System.Threading.AbandonedMutexException] {
+  $owned = $true
+}
+if (-not $owned) { exit 0 }
+
+function Test-ApiPort([int]$Port) {
+  $tcp = New-Object System.Net.Sockets.TcpClient
+  try {
+    $iar = $tcp.BeginConnect("127.0.0.1", $Port, $null, $null)
+    return [bool]($iar.AsyncWaitHandle.WaitOne(400, $false) -and $tcp.Connected)
+  } catch {
+    return $false
+  } finally {
+    try { $tcp.Close() } catch {}
+  }
+}
+
+function Test-TahesabApi {
+  foreach ($port in 8081, 9550) {
+    if (Test-ApiPort $port) { return $true }
+  }
+  return $false
+}
+
+function Test-BridgeWindow {
+  try {
+    $hits = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+      $cmd = [string]$_.CommandLine
+      $cmd -match "Tahesab-Sync-GhasrTala|tahesab-bridge/agent\.ps1"
+    })
+    return ($hits.Count -gt 0)
+  } catch {
+    return $false
+  }
+}
+
+function Update-AgentBat {
+  try {
+    $wc = New-Object System.Net.WebClient
+    $tmp = "$Bat.download"
+    $wc.DownloadFile("https://ghasrtala.ir/api/tahesab-bridge/agent.bat", $tmp)
+    $wc.Dispose()
+    if ((Get-Item $tmp).Length -gt 80) { Move-Item -Force $tmp $Bat }
+  } catch {}
+}
+
+while ($true) {
+  if ((Test-TahesabApi) -and -not (Test-BridgeWindow)) {
+    Update-AgentBat
+    if (Test-Path $Bat) {
+      Start-Process -FilePath $Bat -WorkingDirectory $Dir
+      Start-Sleep -Seconds 20
+      continue
+    }
+  }
+  Start-Sleep -Seconds 2
+}
+"""
+
+
+@router.get("/startup.ps1", response_class=PlainTextResponse)
+def bridge_startup_script():
+    """Hidden logon watcher. Opens the sync window when Tahesab's API port is up."""
+    return PlainTextResponse(_STARTUP_PS1, media_type="text/plain; charset=utf-8")
+
+
 @router.get("/install-autostart.bat")
 def bridge_install_autostart_bat():
     """
-    One-time install: copies the agent bat and registers a Windows
-    Task Scheduler job at user logon (accounting PC).
+    One-time install on the Tahesab PC. After this, signing in to Windows
+    starts a hidden watcher. The sync window opens when the Tahesab API does.
     """
     content = r"""@echo off
 chcp 65001 >nul
-title نصب اجرای خودکار همگام‌سازی ته‌حساب
+title نصب شروع خودکار پل ته‌حساب
 setlocal EnableExtensions
 
 set "DIR=%LOCALAPPDATA%\GhasrTala"
 set "BAT=%DIR%\Tahesab-Sync-GhasrTala.bat"
-set "TASK=GhasrTala-Tahesab-Sync"
+set "PS1=%DIR%\startup.ps1"
+set "VBS=%DIR%\start-bridge-watch.vbs"
 
 echo در حال آماده‌سازی پوشه...
 mkdir "%DIR%" 2>nul
 
-echo در حال دانلود فایل روزانه...
+echo در حال دانلود نگهبان و فایل همگام‌سازی...
 powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-  "Invoke-WebRequest -Uri 'https://ghasrtala.ir/api/tahesab-bridge/agent.bat' -OutFile '%BAT%' -UseBasicParsing"
+  "Invoke-WebRequest -Uri 'https://ghasrtala.ir/api/tahesab-bridge/agent.bat' -OutFile '%BAT%' -UseBasicParsing; Invoke-WebRequest -Uri 'https://ghasrtala.ir/api/tahesab-bridge/startup.ps1' -OutFile '%PS1%' -UseBasicParsing"
 
-if not exist "%BAT%" (
-  echo خطا: دانلود نشد. اینترنت این سیستم را چک کنید.
-  pause
-  exit /b 1
-)
+if not exist "%BAT%" goto fail
+if not exist "%PS1%" goto fail
 
-echo در حال ثبت انتظار برای ته حساب در شروع ویندوز...
-schtasks /Delete /TN "%TASK%" /F >nul 2>&1
-schtasks /Create /TN "%TASK%" /TR "\"%BAT%\"" /SC ONLOGON /RL LIMITED /F
-if errorlevel 1 (
-  echo.
-  echo ثبت خودکار ناموفق بود. می‌توانید هر روز خودتان فایل زیر را اجرا کنید:
-  echo   %BAT%
-  pause
-  exit /b 1
-)
+echo در حال ثبت شروع خودکار...
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS1%" -Install
+if errorlevel 1 goto fail
 
 echo.
 echo نصب شد.
-echo فایل روزانه: %BAT%
-echo با ورود به ویندوز این پنجره باز می شود و تا باز شدن ته حساب صبر می کند
+echo با روشن شدن ویندوز یک نگهبان مخفی منتظر می‌ماند.
+echo لحظه‌ای که برنامه ته‌حساب را باز کنید و API آن بالا بیاید،
+echo پنجره همگام‌سازی خودش باز می‌شود و به‌روزرسانی داده را شروع می‌کند.
 echo.
-echo همین الان همگام‌سازی را باز می‌کنم...
-start "Tahesab Sync" "%BAT%"
+echo نگهبان همین الان هم اجرا شد. ته‌حساب را باز کنید.
+if exist "%VBS%" start "" wscript.exe //B //Nologo "%VBS%"
 pause
+exit /b 0
+
+:fail
+echo.
+echo دانلود یا ثبت ناموفق بود. اینترنت این سیستم را چک کنید.
+pause
+exit /b 1
 """
-    return _bat_download("Install-Tahesab-Sync-Autostart.bat", content)
+    return _bat_download("Install-Tahesab-Sync-Startup.bat", content)
+
+
+@router.get("/install-startup.bat")
+def bridge_install_startup_bat():
+    return bridge_install_autostart_bat()
