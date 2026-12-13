@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatTehranDateTime, serverDateMs, tehranDayKey, tehranThisWeekExcludingToday, tehranTodayKey } from "../utils/tehranTime";
+import { formatTehranDateTime, tehranDayKey, tehranThisWeekExcludingToday, tehranTodayKey } from "../utils/tehranTime";
 import {
   fetchMyOrders,
   fetchMyLedger,
@@ -19,7 +19,7 @@ import { useTheme } from "../context/ThemeContext";
 import BottomTabBar from "../components/BottomTabBar";
 import JalaliDateInput from "../components/JalaliDateInput";
 import ReceiptPreviewModal from "../components/ReceiptPreviewModal";
-import { ledgerDocCardSide, ledgerDocIsShopEntry, orderSideShort, sortOrdersByTimeDesc } from "../utils/orderLabels";
+import { ledgerDocCardSide, ledgerDocIsShopEntry, mergeHistoryCards, orderSideShort, sortOrdersByTimeDesc } from "../utils/orderLabels";
 
 const AMOUNT_LABEL = { weight: "گرم ۱۸", amount: "تومان" };
 const STATUS_LABEL = {
@@ -223,19 +223,10 @@ export default function MyOrdersPage() {
     });
   }, [ledgerDocs, filter, dateFrom, dateTo]);
 
-  const visibleCards = useMemo(() => {
-    const app = visibleSorted.map((order) => ({
-      kind: "app",
-      at: serverDateMs(order.created_at),
-      order,
-    }));
-    const shop = shopCards.map((doc) => ({
-      kind: "shop",
-      at: serverDateMs(doc.created_at),
-      doc,
-    }));
-    return [...app, ...shop].sort((a, b) => b.at - a.at);
-  }, [visibleSorted, shopCards]);
+  const visibleCards = useMemo(
+    () => mergeHistoryCards(visibleSorted, shopCards),
+    [visibleSorted, shopCards]
+  );
 
   const pdfOrders = useMemo(
     () => visibleSorted.filter((o) => o.status === "accepted"),
