@@ -634,6 +634,26 @@ class ExpertHedge(Base):
     order = relationship("Order")
 
 
+class ShopBookIntake(Base):
+    """Gold the shop took in person and added to today's آبشده or متفرقه مانده.
+
+    The weight is already عیار ۷۵۰. It sits on the sell side of that book
+    so the desk and the bot can sell it in the app. Cross-book matches
+    reduce consumed_weight. Same-book matches stay in the net, because
+    the opposing order is still on the book.
+    """
+
+    __tablename__ = "shop_book_intakes"
+
+    id = Column(UUID(as_uuid=False), primary_key=True, default=gen_uuid)
+    book = Column(String, nullable=False, index=True)  # abshode | motaferaghe
+    weight_gram18 = Column(Float, nullable=False)
+    consumed_weight = Column(Float, nullable=False, default=0.0)
+    quote = Column(Float, nullable=True)  # raw مثقال locked when the grams were added
+    created_by = Column(String, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, index=True)
+
+
 class TermsAcceptance(Base):
     """
     Append-only digital signature of a user accepting قوانین و مقررات

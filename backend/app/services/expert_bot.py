@@ -21,7 +21,7 @@ from datetime import datetime, timedelta
 from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
-from app.models_db import AppSetting, ExpertHedgeSideEnum, Order
+from app.models_db import AppSetting, ExpertHedgeSideEnum, Order, ShopBookIntake
 from app.services import expert_desk, price_cards
 from app.services.orders import (
     cached_user_balances,
@@ -539,6 +539,8 @@ def _apply_covers(db: Session, covers: list[dict], accepted_now: set) -> None:
     rows = db.query(Order).filter(Order.id.in_(list(totals))).all()
     for row in rows:
         row.bot_covered_weight = float(row.bot_covered_weight or 0) + totals[row.id]
+    lots = db.query(ShopBookIntake).filter(ShopBookIntake.id.in_(list(totals))).all()
+    expert_desk.consume_shop_intakes(lots, totals)
     db.commit()
 
 
@@ -796,6 +798,22 @@ def _open_remains(db: Session) -> list[dict]:
                 "created_at": created,
             }
         )
+    for lot in expert_desk.shop_intakes_today(db):
+        left = max(0.0, float(lot.weight_gram18 or 0) - float(lot.consumed_weight or 0))
+        if left <= 1e-6:
+            continue
+        quote = lot.quote if lot.quote is not None else expert_desk.live_intake_quote(db, lot.book)
+        created = lot.created_at.isoformat() if lot.created_at else ""
+        rows.append(
+            {
+                "id": lot.id,
+                "side": "sell",
+                "kind": lot.book,
+                "weight": left,
+                "quote": None if quote is None else round(float(quote)),
+                "created_at": created,
+            }
+        )
     hedges = expert_desk._visible_hedges(expert_desk._hedges_today(db))
     free: dict[tuple, float] = {}
     for hedge in hedges:
@@ -851,9 +869,15 @@ def _book_open(db: Session) -> tuple[float, float, float, float]:
         and not h.related_order_id
         and expert_desk.hedge_book(h) == "abshode"
     )
+    manual_sell = expert_desk.shop_intake_open_weight(
+        expert_desk.shop_intakes_today(db), "abshode"
+    )
+    open_buy, open_sell = expert_desk.apply_shop_intake(
+        buy_open, sell_open, free_buy, free_sell, manual_sell
+    )
     return (
-        max(0.0, buy_open - free_buy),
-        max(0.0, sell_open - free_sell),
+        open_buy,
+        open_sell,
         buy_gross,
         sell_gross,
     )

@@ -402,6 +402,30 @@ def _patch_tahesab_outbox_table():
         conn.commit()
 
 
+def _patch_shop_book_intakes_table():
+    """Create shop_book_intakes if missing (create_all also covers new installs)."""
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        conn.execute(text("""
+            CREATE TABLE IF NOT EXISTS shop_book_intakes (
+                id VARCHAR NOT NULL PRIMARY KEY,
+                book VARCHAR NOT NULL,
+                weight_gram18 DOUBLE PRECISION NOT NULL,
+                consumed_weight DOUBLE PRECISION NOT NULL DEFAULT 0,
+                quote DOUBLE PRECISION,
+                created_by VARCHAR,
+                created_at TIMESTAMP WITHOUT TIME ZONE
+            )
+        """))
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_shop_book_intakes_book ON shop_book_intakes (book)"
+        ))
+        conn.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_shop_book_intakes_created_at ON shop_book_intakes (created_at)"
+        ))
+        conn.commit()
+
+
 def init_db():
     """Call once at app startup: creates the database, then the tables."""
     ensure_database_exists()
@@ -420,6 +444,7 @@ def init_db():
     _patch_tehran_dealers_table()
     _patch_amount_type_enum()
     _patch_tahesab_outbox_table()
+    _patch_shop_book_intakes_table()
     _backfill_user_devices()
     print("[db] Tables ready")
 

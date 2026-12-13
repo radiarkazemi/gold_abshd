@@ -19,6 +19,8 @@ from app.schemas.expert import (
     ExpertBotToggleIn,
     ExpertMotaferagheAyarIn,
     ExpertPriceGapsIn,
+    ShopIntakeIn,
+    ShopIntakeOut,
 )
 from app.services import expert_desk, expert_bot
 
@@ -131,6 +133,44 @@ async def edit_dealer(
         is_active=payload.is_active,
         sort_order=payload.sort_order,
     )
+
+
+@router.post("/shop-intake")
+async def add_shop_intake(
+    payload: ShopIntakeIn,
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("expert")),
+):
+    """Add shop-counter gold (عیار ۷۵۰) onto today's آبشده or متفرقه مانده."""
+    row = expert_desk.add_shop_intake(
+        db,
+        payload.book,
+        payload.weight_gram18,
+        created_by=admin.get("username"),
+    )
+    return expert_desk.shop_intake_out(row)
+
+
+@router.patch("/shop-intake/{intake_id}", response_model=ShopIntakeOut)
+async def edit_shop_intake(
+    intake_id: str,
+    payload: ShopIntakeIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("expert")),
+):
+    """Change the book or the grams on a shop weight added today."""
+    row = expert_desk.update_shop_intake(db, intake_id, payload.book, payload.weight_gram18)
+    return expert_desk.shop_intake_out(row)
+
+
+@router.delete("/shop-intake/{intake_id}")
+async def remove_shop_intake(
+    intake_id: str,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("expert")),
+):
+    expert_desk.delete_shop_intake(db, intake_id)
+    return {"ok": True}
 
 
 @router.post("/hedges", response_model=ExpertHedgeOut)
