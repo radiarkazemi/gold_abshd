@@ -69,11 +69,35 @@ def test_agent_is_final_shop_and_waits_for_tahesab():
     assert "final shop books" in script
     assert "Test-TahesabReady" in script
     assert "Install-BridgeAutostart" in script
+    assert "startup.ps1" in script
     assert "TEST books only" not in script
     assert '$TargetLabel -eq "TEST"' in script
     assert "Refusing duplicate customer code" in script
     assert "OK (no customer rows)" in script
     assert "rows = @($parsed)" in script
+
+
+def test_startup_watcher_opens_the_bridge_when_the_tahesab_api_starts():
+    from app.routers.tahesab_bridge import (
+        bridge_install_autostart_bat,
+        bridge_install_startup_bat,
+        bridge_startup_script,
+    )
+
+    script = bridge_startup_script().body.decode("utf-8")
+    assert "8081, 9550" in script
+    assert "Tahesab-Sync-GhasrTala.bat" in script
+    assert "WindowStyle Hidden" in script
+    assert "param([switch]$Install)" in script
+    assert "ONLOGON" in script
+
+    installer = bridge_install_autostart_bat().body.decode("utf-8")
+    assert "startup.ps1" in installer
+    assert "-Install" in installer
+    assert "API" in installer
+    assert 'start "Tahesab Sync"' not in installer
+    same = bridge_install_startup_bat().body
+    assert same == bridge_install_autostart_bat().body
 
 
 def test_db_guard_allows_test_blocks_main():
