@@ -1,5 +1,6 @@
 import { MOTAFEREGHE_ITEM_ID, NAGHD_KARTKHAN_ITEM_ID } from "./priceCommission";
 import { orderGoldWeight, orderTotalMoney } from "./orderCalc";
+import { serverDateMs } from "./tehranTime";
 
 const SIDE_LABEL = { buy: "خرید", sell: "فروش" };
 const MOTAFEREGHE_AYAR = 740;
@@ -294,5 +295,24 @@ export function sortOrdersByTimeDesc(orders) {
     const ta = new Date(a?.created_at || 0).getTime();
     const tb = new Date(b?.created_at || 0).getTime();
     return tb - ta;
+  });
+}
+
+/** Newest first. A new app order stays above a دستی card from the same instant. */
+export function mergeHistoryCards(orders, shopDocs) {
+  const app = (orders || []).map((order) => ({
+    kind: "app",
+    at: serverDateMs(order.created_at),
+    order,
+  }));
+  const shop = (shopDocs || []).map((doc) => ({
+    kind: "shop",
+    at: serverDateMs(doc.created_at),
+    doc,
+  }));
+  return [...app, ...shop].sort((a, b) => {
+    if (a.at !== b.at) return b.at - a.at;
+    if (a.kind !== b.kind) return a.kind === "app" ? -1 : 1;
+    return 0;
   });
 }

@@ -1386,6 +1386,9 @@ def test_parse_asnad_rows_running_balance_and_full_app_sharh():
     assert rows[1]["cash_balance"] == 638037758.0
     assert rows[1]["mazaneh"] is None
     assert rows[1]["explanation"] == ""
+    # 17:26:32 and 17:46:45 are Tehran. Stored UTC is 3:30 earlier.
+    assert rows[0]["created_at"] == "2026-10-06T13:56:32Z"
+    assert rows[1]["created_at"] == "2026-10-06T14:16:45Z"
 
 
 def test_parse_asnad_rows_abshode_lab_and_ang():

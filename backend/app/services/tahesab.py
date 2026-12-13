@@ -321,16 +321,23 @@ def _nullish(value: Any) -> Any:
 
 
 def _jalali_datetime_to_utc(text: Any) -> datetime | None:
+    """Tahesab ZamanSabt is a Tehran clock time. Return naive UTC.
+
+    jdatetime.togregorian() keeps that clock. Labeling it with Z put
+    every دستی card about three and a half hours ahead of app orders.
+    """
     raw = _nullish(text)
     if raw is None:
         return None
     s = str(raw).translate(_PERSIAN_DIGITS).strip().replace("-", "/")
     for fmt in ("%Y/%m/%d %H:%M:%S", "%Y/%m/%d %H:%M", "%Y/%m/%d"):
         try:
-            jdt = jdatetime.datetime.strptime(s, fmt)
-            return jdt.togregorian()
+            local = jdatetime.datetime.strptime(s, fmt).togregorian()
         except ValueError:
             continue
+        if local.tzinfo is None:
+            local = local.replace(tzinfo=TEHRAN_TZ)
+        return local.astimezone(ZoneInfo("UTC")).replace(tzinfo=None)
     return None
 
 
