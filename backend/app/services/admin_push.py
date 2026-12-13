@@ -16,11 +16,16 @@ import json
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 # Hung FCM/web-push must not stall the customer's order POST.
 WEBPUSH_TIMEOUT_SECONDS = 8
+# A phone that has not opened the panel in this long no longer has a live
+# subscription. Sending to those first is why the current phone waited ~20s.
+PUSH_FRESH_DAYS = 3
+# Enough for the phones and desktops in use today, started together.
+PUSH_PER_ADMIN = 8
 
 from sqlalchemy.orm import Session
 
@@ -176,16 +181,58 @@ def _send_one(row, payload: dict, vapid_private: str) -> tuple[bool, bool]:
         return False, False
 
 
-def broadcast_admin_push(db: Session, payload: dict) -> int:
-    """Send a push payload to every stored admin subscription. Returns send count.
+def _devices_to_notify(rows: list) -> tuple[list, list[str]]:
+    """Newest subscriptions first. Old endpoints are returned so they can be dropped.
 
-    Devices are notified together. A slow or dead endpoint must not hold
-    the next phone back for the request timeout.
+    iOS mints a new endpoint often and the old rows were never removed, so a
+    push walked hundreds of dead phones before it reached the one in hand.
+    """
+    cutoff = datetime.utcnow() - timedelta(days=PUSH_FRESH_DAYS)
+    fresh = []
+    drop: list[str] = []
+    for row in rows:
+        seen = getattr(row, "last_seen_at", None)
+        endpoint = getattr(row, "endpoint", None)
+        if seen is None or seen < cutoff:
+            if endpoint:
+                drop.append(endpoint)
+            continue
+        fresh.append(row)
+    fresh.sort(key=lambda row: row.last_seen_at, reverse=True)
+    kept = []
+    per_admin: dict[str, int] = {}
+    for row in fresh:
+        name = getattr(row, "admin_username", None) or ""
+        per_admin[name] = per_admin.get(name, 0) + 1
+        if per_admin[name] <= PUSH_PER_ADMIN:
+            kept.append(row)
+    return kept, drop
+
+
+def broadcast_admin_push(db: Session, payload: dict) -> int:
+    """Send a push payload to current admin devices. Returns send count.
+
+    The phones that registered most recently are posted first, together.
+    A slow or dead endpoint must not hold the next phone back.
     """
     from app.models_db import AdminPushSubscription
 
     rows = list(db.query(AdminPushSubscription).all())
     if not rows:
+        return 0
+    fresh, stale = _devices_to_notify(rows)
+    if stale:
+        try:
+            (
+                db.query(AdminPushSubscription)
+                .filter(AdminPushSubscription.endpoint.in_(stale))
+                .delete(synchronize_session=False)
+            )
+            db.commit()
+        except Exception:
+            db.rollback()
+            logger.exception("[push] failed to drop stale subscriptions")
+    if not fresh:
         return 0
     try:
         priv, _pub = get_vapid_keys(db)
@@ -201,7 +248,7 @@ def broadcast_admin_push(db: Session, payload: dict) -> int:
             auth=row.auth,
             admin_username=row.admin_username,
         )
-        for row in rows
+        for row in fresh
     ]
 
     def _run(job):
@@ -210,7 +257,7 @@ def broadcast_admin_push(db: Session, payload: dict) -> int:
 
     sent = 0
     gone: list[str] = []
-    workers = min(8, len(jobs))
+    workers = min(PUSH_PER_ADMIN, len(jobs))
     with ThreadPoolExecutor(max_workers=workers) as pool:
         futures = [pool.submit(_run, job) for job in jobs]
         for fut in as_completed(futures):

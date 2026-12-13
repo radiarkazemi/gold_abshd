@@ -1,4 +1,5 @@
 """Order submit must not wait on FCM/web-push."""
+from datetime import datetime, timedelta
 from types import SimpleNamespace, ModuleType
 import inspect
 import sys
@@ -69,8 +70,15 @@ def test_broadcast_does_not_wait_for_each_device(monkeypatch):
 
     class FakeQuery:
         def all(self):
+            now = datetime.utcnow()
             return [
-                SimpleNamespace(endpoint=f"https://push.example/{i}", p256dh="p", auth="a", admin_username="a")
+                SimpleNamespace(
+                    endpoint=f"https://push.example/{i}",
+                    p256dh="p",
+                    auth="a",
+                    admin_username="a",
+                    last_seen_at=now,
+                )
                 for i in range(4)
             ]
 
@@ -95,6 +103,67 @@ def test_broadcast_does_not_wait_for_each_device(monkeypatch):
     elapsed = time.perf_counter() - started
     assert sent == 4
     assert elapsed < 0.7
+
+
+def test_broadcast_reaches_the_current_phone_and_drops_old_ones(monkeypatch):
+    sent = []
+
+    def send(row, payload, priv):
+        sent.append(row.endpoint)
+        return True, False
+
+    monkeypatch.setattr(admin_push, "_send_one", send)
+    monkeypatch.setattr(admin_push, "get_vapid_keys", lambda db: ("priv", "pub"))
+    now = datetime.utcnow()
+    rows = [
+        SimpleNamespace(
+            endpoint="old-phone",
+            p256dh="p",
+            auth="a",
+            admin_username="sasan",
+            last_seen_at=now - timedelta(days=30),
+        ),
+        SimpleNamespace(
+            endpoint="earlier-today",
+            p256dh="p",
+            auth="a",
+            admin_username="sasan",
+            last_seen_at=now - timedelta(hours=2),
+        ),
+        SimpleNamespace(
+            endpoint="just-opened",
+            p256dh="p",
+            auth="a",
+            admin_username="sasan",
+            last_seen_at=now,
+        ),
+    ]
+
+    class FakeQuery:
+        def all(self):
+            return rows
+
+        def filter(self, *args, **kwargs):
+            return self
+
+        def delete(self, *args, **kwargs):
+            return 1
+
+    class FakeSession:
+        def query(self, *args, **kwargs):
+            return FakeQuery()
+
+        def commit(self):
+            pass
+
+        def rollback(self):
+            pass
+
+    sent_n = admin_push.broadcast_admin_push(FakeSession(), {"tag": "order-1"})
+    assert sent[0] == "just-opened"
+    assert sent == ["just-opened", "earlier-today"]
+    assert sent_n == 2
+    assert "old-phone" not in sent
 
 
 def test_notify_new_order_isolated_closes_session(monkeypatch):
