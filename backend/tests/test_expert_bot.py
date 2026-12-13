@@ -130,12 +130,78 @@ _GAPS = {
 }
 
 
+def test_gap_limits_only_the_move_against_the_shop():
+    """۱۰۰٬۰۰۰ stops a worse price. A better price has no ceiling. The number itself is out."""
+    gaps = {**_GAPS, "abshode_abshode": 100_000}
+    # Seller locked 111,170,000 while the buy side was 111,360,000.
+    down = expert_bot.plan_tick(
+        [
+            _row("seller", "sell", 10, quote=111_170_000),
+            _row("buyer", "buy", 10, quote=111_270_000),
+        ],
+        spread=190_000,
+        gaps=gaps,
+    )
+    assert {row["id"] for row in down["accept"]} == {"seller", "buyer"}
+
+    on_the_number = expert_bot.plan_tick(
+        [
+            _row("seller", "sell", 10, quote=111_170_000),
+            _row("buyer", "buy", 10, quote=111_260_000),
+        ],
+        spread=190_000,
+        gaps=gaps,
+    )
+    assert on_the_number["accept"] == []
+
+    higher = expert_bot.plan_tick(
+        [
+            _row("seller", "sell", 10, quote=111_170_000),
+            _row("buyer", "buy", 10, quote=111_670_000),
+        ],
+        spread=190_000,
+        gaps=gaps,
+    )
+    assert {row["id"] for row in higher["accept"]} == {"seller", "buyer"}
+
+    # Buyer locked 111,380,000 while the sell side was 111,190,000.
+    up = expert_bot.plan_tick(
+        [
+            _row("buyer", "buy", 10, quote=111_380_000),
+            _row("seller", "sell", 10, quote=111_280_000),
+        ],
+        spread=190_000,
+        gaps=gaps,
+    )
+    assert {row["id"] for row in up["accept"]} == {"buyer", "seller"}
+
+    seller_on_the_number = expert_bot.plan_tick(
+        [
+            _row("buyer", "buy", 10, quote=111_380_000),
+            _row("seller", "sell", 10, quote=111_290_000),
+        ],
+        spread=190_000,
+        gaps=gaps,
+    )
+    assert seller_on_the_number["accept"] == []
+
+    cheaper = expert_bot.plan_tick(
+        [
+            _row("buyer", "buy", 10, quote=111_380_000),
+            _row("seller", "sell", 10, quote=111_000_000),
+        ],
+        spread=190_000,
+        gaps=gaps,
+    )
+    assert {row["id"] for row in cheaper["accept"]} == {"buyer", "seller"}
+
+
 def test_lower_abshode_buy_within_the_gap_is_accepted():
-    """Sell 110,500,000 lines up with buy 110,670,000. A buy 120,000 lower still pairs."""
+    """Sell 110,500,000 lines up with buy 110,670,000. A buy under the اختلاف still pairs."""
     plan = expert_bot.plan_tick(
         [
             _row("seller", "sell", 10, quote=110_500_000),
-            _row("buyer", "buy", 10, quote=110_550_000),
+            _row("buyer", "buy", 10, quote=110_560_000),
         ],
         spread=170_000,
         gaps=_GAPS,
@@ -145,7 +211,7 @@ def test_lower_abshode_buy_within_the_gap_is_accepted():
     too_low = expert_bot.plan_tick(
         [
             _row("seller", "sell", 10, quote=110_500_000),
-            _row("buyer", "buy", 10, quote=110_540_000),
+            _row("buyer", "buy", 10, quote=110_550_000),
         ],
         spread=170_000,
         gaps=_GAPS,
@@ -157,7 +223,7 @@ def test_higher_abshode_sell_within_the_gap_is_accepted():
     plan = expert_bot.plan_tick(
         [
             _row("buyer", "buy", 10, quote=110_670_000),
-            _row("seller", "sell", 10, quote=110_620_000),
+            _row("seller", "sell", 10, quote=110_610_000),
         ],
         spread=170_000,
         gaps=_GAPS,
@@ -186,7 +252,7 @@ def test_gap_applies_to_a_remain_when_no_exact_price_exists():
         spread=170_000,
         gaps=_GAPS,
         remains=[
-            {"side": "buy", "kind": "abshode", "weight": 10, "quote": 110_550_000},
+            {"side": "buy", "kind": "abshode", "weight": 10, "quote": 110_560_000},
         ],
     )
     assert [r["id"] for r in plan["accept"]] == ["seller"]
@@ -196,7 +262,7 @@ def test_gap_band_keeps_abshode_ahead_of_a_closer_motaferaghe():
     plan = expert_bot.plan_tick(
         [
             _row("seller", "sell", 10, quote=110_500_000),
-            _row("melt", "buy", 10, quote=110_550_000),
+            _row("melt", "buy", 10, quote=110_560_000),
             _row("scrap", "buy", 10, quote=110_620_000, kind="motaferaghe"),
         ],
         spread=170_000,
@@ -211,7 +277,7 @@ def test_kartkhan_uses_its_own_gap_not_the_abshode_gap():
     plan = expert_bot.plan_tick(
         [
             _row("seller", "sell", 8, quote=110_500_000),
-            _row("card", "buy", 8, quote=110_570_000, kind="kartkhan"),
+            _row("card", "buy", 8, quote=110_580_000, kind="kartkhan"),
         ],
         spread=170_000,
         gaps=tight,
@@ -222,7 +288,7 @@ def test_kartkhan_uses_its_own_gap_not_the_abshode_gap():
     waiting = expert_bot.plan_tick(
         [
             _row("seller", "sell", 8, quote=110_500_000),
-            _row("card", "buy", 8, quote=110_570_000, kind="kartkhan"),
+            _row("card", "buy", 8, quote=110_580_000, kind="kartkhan"),
         ],
         spread=170_000,
         gaps=closed,
@@ -231,7 +297,7 @@ def test_kartkhan_uses_its_own_gap_not_the_abshode_gap():
 
 
 def test_kartkhan_buy_takes_motaferaghe_inside_its_gap_and_leaves_the_rest():
-    """A card buy uses scrap within متفرقه به کارتخوان. The extra grams stay on متفرقه."""
+    """A card sale uses scrap within کارتخوان به متفرقه. The extra grams stay on متفرقه."""
     gaps = {**_GAPS, "motaferaghe_kartkhan": 120_000, "abshode_abshode": 0, "abshode_kartkhan": 0}
     plan = expert_bot.plan_tick(
         [
@@ -271,7 +337,7 @@ def test_motaferaghe_sell_uses_its_own_gap():
     plan = expert_bot.plan_tick(
         [
             _row("buyer", "buy", 6, quote=110_670_000),
-            _row("scrap", "sell", 6, quote=110_790_000, kind="motaferaghe"),
+            _row("scrap", "sell", 6, quote=110_780_000, kind="motaferaghe"),
         ],
         spread=170_000,
         gaps={**_GAPS, "abshode_abshode": 0},
@@ -301,7 +367,7 @@ def test_abshode_inside_the_gap_is_used_before_exact_motaferaghe():
     outside = expert_bot.plan_tick(
         [
             _row("scrap", "sell", 19.733, quote=110_720_000, kind="motaferaghe"),
-            _row("melt", "sell", 5, quote=110_400_000),
+            _row("melt", "sell", 5, quote=110_700_000),
             _row("buyer", "buy", 10, quote=110_720_000),
         ],
         spread=120_000,
@@ -466,7 +532,7 @@ def test_balanced_abshode_does_not_accept_a_buy_on_its_own():
         remains=[
             {"id": "buys", "side": "buy", "kind": "abshode", "weight": 10, "quote": 110_680_000},
             {"id": "sells", "side": "sell", "kind": "abshode", "weight": 10, "quote": 110_560_000},
-            {"id": "scrap", "side": "sell", "kind": "motaferaghe", "weight": 39, "quote": 100_000_000},
+            {"id": "scrap", "side": "sell", "kind": "motaferaghe", "weight": 39, "quote": 111_180_000},
         ],
     )
     assert plan["accept"] == []
@@ -547,7 +613,7 @@ def test_price_change_is_left_for_a_person_and_drops_out_of_the_net():
             _row("b1", "buy", 50, quote=111_020_000),
             _row("s1", "sell", 20, quote=110_900_000),
             _row("s2", "sell", 15, quote=110_900_000),
-            _row("s3", "sell", 8, quote=110_700_000),
+            _row("s3", "sell", 8, quote=110_920_000),
         ],
         spread=120_000,
     )

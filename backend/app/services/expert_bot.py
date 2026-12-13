@@ -102,12 +102,11 @@ def _kind_rank(kind: str | None) -> int:
 
 
 def _pair_allowance(buy_kind: str, sell_kind: str, gaps: dict) -> int:
-    """Toman a pair may give up after the quotes are aligned.
+    """Toman the price may move against the shop after the quotes are aligned.
 
-    The buy key may sit below the sell key by at most this amount.
-    آبشده with آبشده uses one number in both directions. A متفرقه side
-    with آبشده uses the sell entry. A کارتخوان side with آبشده uses the
-    buy entry. متفرقه with کارتخوان uses its own entry.
+    One number covers both ways. آبشده with آبشده uses that number when
+    either side is already locked. A متفرقه side with آبشده uses the sell
+    entry. کارتخوان with آبشده, and کارتخوان with متفرقه, use their own.
     """
     buy_kind = buy_kind or "abshode"
     sell_kind = sell_kind or "abshode"
@@ -128,6 +127,19 @@ def _pair_allowance(buy_kind: str, sell_kind: str, gaps: dict) -> int:
         return 0
 
 
+def _gap_allowed(gap: int, allowance: int) -> bool:
+    """True when sell_key - buy_key may still be paired.
+
+    A gap of zero is the same مظنه. A negative gap means the later price
+    moved in the shop's favor and has no ceiling. A positive gap is the
+    move against the shop: it must stay under the saved اختلاف. Landing
+    on that number is already out.
+    """
+    if gap <= 0:
+        return True
+    return gap < max(0, allowance)
+
+
 def plan_tick(
     rows: list[dict],
     *,
@@ -145,8 +157,9 @@ def plan_tick(
     exact مظنه and for a price inside the saved اختلاف at the same time.
     An exact متفرقه does not jump ahead of an آبشده pair inside that
     اختلاف. Inside one kind the exact مظنه still beats a different price,
-    and a remaining balance beats an order still in line. A buy may sit
-    below the sell, or the sell below the buy, by at most that اختلاف.
+    and a remaining balance beats an order still in line. The اختلاف
+    limits only the move against the shop. A later price in the shop's
+    favor has no ceiling, and a gap equal to the اختلاف is already out.
     """
     del tehran_weight, tehran_direction  # kept so older callers still run
     held = []
@@ -292,7 +305,7 @@ def plan_tick(
                     continue
                 gap = sell["key"] - buy["key"]
                 allowance = _pair_allowance(buy["kind"], sell["kind"], gaps)
-                if abs(gap) > allowance:
+                if not _gap_allowed(gap, allowance):
                     continue
                 rank = (
                     _kind_rank(buy["kind"]),
