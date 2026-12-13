@@ -30,7 +30,22 @@ logger = logging.getLogger(__name__)
 ENABLED_KEY = "expert_bot_enabled"
 STATE_KEY = "expert_bot_state"
 _lock = threading.Lock()
+_bot_accepted_ids: list[str] = []
+_bot_accepted_lock = threading.Lock()
 _FA_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def note_bot_accept(order_id: str) -> None:
+    """Remember an accept so the admin orders page can drop that request."""
+    with _bot_accepted_lock:
+        _bot_accepted_ids.append(str(order_id))
+
+
+def drain_bot_accepts() -> list[str]:
+    with _bot_accepted_lock:
+        ids = list(_bot_accepted_ids)
+        _bot_accepted_ids.clear()
+        return ids
 
 
 def is_enabled(db: Session) -> bool:
@@ -463,7 +478,34 @@ async def loop() -> None:
             await asyncio.to_thread(_run_tick_in_session)
         except Exception:
             logger.exception("[expert-bot] tick failed")
+        try:
+            await _broadcast_bot_accepts()
+        except Exception:
+            logger.exception("[expert-bot] admin notify failed")
         await asyncio.sleep(4)
+
+
+async def _broadcast_bot_accepts() -> None:
+    """Tell every open admin orders page that the bot accepted these orders.
+
+    The desk and the سفارش‌ها page only drop a row when they hear
+    order_updated. The bot used to commit the accept and stay quiet.
+    """
+    ids = drain_bot_accepts()
+    if not ids:
+        return
+    from app.db import SessionLocal
+    from app.services.orders import order_to_dict
+    from app.ws_manager import manager
+
+    db = SessionLocal()
+    try:
+        orders = db.query(Order).filter(Order.id.in_(ids)).all()
+        payloads = [order_to_dict(db, order) for order in orders]
+    finally:
+        db.close()
+    for payload in payloads:
+        await manager.broadcast_to_admins({"type": "order_updated", "order": payload})
 
 
 def _apply_covers(db: Session, covers: list[dict], accepted_now: set) -> None:
@@ -546,6 +588,7 @@ def _tick(db: Session) -> dict:
             decide_order(db, row["id"], "accepted")
             accepted_briefs.append(briefs[row["id"]])
             accepted_now.add(row["id"])
+            note_bot_accept(row["id"])
         except HTTPException as exc:
             errors.append(f"{row['id']}: {exc.detail}")
         except Exception as exc:
