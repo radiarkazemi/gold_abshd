@@ -41,6 +41,45 @@ def test_get_effective_limits_derives_min_amount_from_global_min_weight():
     assert live.call_args.kwargs["max_weight"] == 200.0
 
 
+def test_pending_seconds_save_and_reject_out_of_range():
+    from fastapi import HTTPException
+
+    stored = {}
+
+    class Row:
+        def __init__(self, key, value):
+            self.key = key
+            self.value = value
+
+    class FakeQuery:
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def first(self):
+            return stored.get("row")
+
+    class FakeDB:
+        def query(self, _model):
+            return FakeQuery()
+
+        def add(self, row):
+            stored["row"] = row
+
+        def commit(self):
+            return None
+
+    db = FakeDB()
+    assert order_limits.set_pending_seconds(db, 90) == 90
+    assert order_limits.get_pending_seconds(db) == 90
+    try:
+        order_limits.set_pending_seconds(db, 5)
+        raised = False
+    except HTTPException as exc:
+        raised = exc.status_code == 400
+    assert raised is True
+    assert order_limits.get_pending_seconds(db) == 90
+
+
 def test_create_order_amount_rejects_below_one_gram_equivalent():
     from fastapi import HTTPException
     from app.services import orders

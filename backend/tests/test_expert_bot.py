@@ -817,3 +817,69 @@ def test_disabled_bot_does_not_decide():
     assert out == {"enabled": False}
     state.assert_called_once_with(db)
     decide.assert_not_called()
+
+
+def test_tick_does_not_accept_after_the_countdown():
+    from datetime import datetime, timedelta
+
+    now = datetime.utcnow()
+    expired = SimpleNamespace(
+        id="old",
+        status="pending",
+        pending_deadline_at=now - timedelta(seconds=1),
+        side="buy",
+        goldbridge_item_id="g",
+        user=SimpleNamespace(full_name="a", user_code="1"),
+        mesghal17_raw_price_at_submit=1,
+    )
+    fresh = SimpleNamespace(
+        id="fresh",
+        status="pending",
+        pending_deadline_at=now + timedelta(seconds=30),
+        side="sell",
+        goldbridge_item_id="g",
+        user=SimpleNamespace(full_name="b", user_code="2"),
+        mesghal17_raw_price_at_submit=1,
+    )
+
+    class Query:
+        def options(self, *_args, **_kwargs):
+            return self
+
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            return [expired, fresh]
+
+    class DB:
+        def query(self, *_args, **_kwargs):
+            return Query()
+
+    plan = {
+        "accept": [{"id": "old"}, {"id": "fresh"}],
+        "held": [],
+        "waiting": [],
+        "covers": [],
+        "skipped_reason": None,
+        "from_tehran": False,
+    }
+    with (
+        patch.object(expert_bot.expert_desk, "_pending_orders", return_value=[expired, fresh]),
+        patch.object(expert_bot, "_is_gold", return_value=True),
+        patch.object(expert_bot, "_live_raw_price", return_value=1),
+        patch.object(expert_bot, "_order_kind", return_value="abshode"),
+        patch.object(expert_bot, "_desk_weight", return_value=1.0),
+        patch.object(expert_bot, "_desk_spread", return_value=0),
+        patch.object(expert_bot, "_open_remains", return_value={}),
+        patch("app.services.expert_price_gap.get_gaps", return_value={}),
+        patch.object(expert_bot, "plan_tick", return_value=plan),
+        patch.object(expert_bot, "_book_open", return_value=(0, 0, 0, 0)),
+        patch.object(expert_bot, "_read_state", return_value={}),
+        patch.object(expert_bot, "_write_state"),
+        patch.object(expert_bot, "public_state", return_value={"enabled": True}),
+        patch.object(expert_bot, "decide_order") as decide,
+    ):
+        expert_bot._tick(DB())
+    decide.assert_called_once()
+    assert decide.call_args.args[1] == "fresh"

@@ -61,8 +61,10 @@ from app.services import price_cards
 logger = logging.getLogger(__name__)
 
 
-def _new_pending_deadline() -> datetime:
-    return datetime.utcnow() + timedelta(seconds=settings.ORDER_PENDING_SECONDS)
+def _new_pending_deadline(db: Session | None = None) -> datetime:
+    from app.services.order_limits import get_pending_seconds
+
+    return datetime.utcnow() + timedelta(seconds=get_pending_seconds(db))
 
 
 def _price_gold_order(
@@ -291,7 +293,7 @@ def create_order(db: Session, user: User, side: str, amount_type: str, value: fl
         mesghal17_price_at_submit=final_price,
         mesghal17_raw_price_at_submit=mesghal17_raw_price,
         goldbridge_item_id=goldbridge_item_id,
-        pending_deadline_at=_new_pending_deadline(),
+        pending_deadline_at=_new_pending_deadline(db),
         retry_count=0,
     )
     db.add(order)
@@ -497,7 +499,7 @@ def retry_pending_order(db: Session, order_id: str, user_id: str) -> Order:
         )
 
     order.retry_count = (order.retry_count or 0) + 1
-    order.pending_deadline_at = _new_pending_deadline()
+    order.pending_deadline_at = _new_pending_deadline(db)
     order.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(order)
@@ -668,7 +670,7 @@ def resubmit_order_at_new_price(db: Session, order_id: str, user: User) -> Order
     order.retry_count = (order.retry_count or 0) + (1 if pending_expired else 0)
     if rejected_for_price:
         order.retry_count = 0
-    order.pending_deadline_at = _new_pending_deadline()
+    order.pending_deadline_at = _new_pending_deadline(db)
     order.updated_at = datetime.utcnow()
     db.commit()
     db.refresh(order)

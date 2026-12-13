@@ -1407,6 +1407,12 @@
   cursor: pointer;
 }
 
+.order-limits-box__note {
+  margin: 8px 0 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
 .order-limits-box__save:disabled {
   opacity: 0.6;
   cursor: default;

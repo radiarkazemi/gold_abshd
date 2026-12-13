@@ -72,7 +72,6 @@ async def update_order_limits(
     _admin=Depends(require_permission("dashboard")),
 ):
     limits = set_order_limits(db, **payload.model_dump())
-    limits["pending_seconds"] = int(settings.ORDER_PENDING_SECONDS)
     limits["card_commissions"] = []
     limits["amount_limits_follow_weight"] = False
     return OrderLimitsOut(**limits)

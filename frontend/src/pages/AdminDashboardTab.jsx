@@ -53,11 +53,18 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
   async function handleSaveLimits() {
     setLimitsBusy(true);
     try {
+      const pendingSeconds = Math.round(Number(limitsDraft.pending_seconds));
+      if (!Number.isFinite(pendingSeconds) || pendingSeconds < 15 || pendingSeconds > 1800) {
+        alert("مدت شمارش باید بین ۱۵ و ۱۸۰۰ ثانیه باشد");
+        setLimitsBusy(false);
+        return;
+      }
       const updated = await updateOrderLimits({
         min_weight: parseFloat(limitsDraft.min_weight) || 0,
         max_weight: parseFloat(limitsDraft.max_weight) || 0,
         min_amount: parseFloat(limitsDraft.min_amount) || 0,
         max_amount: parseFloat(limitsDraft.max_amount) || 0,
+        pending_seconds: pendingSeconds,
       });
       setLimits(updated);
       setLimitsDraft(updated);
@@ -266,7 +273,7 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
 
       {limitsDraft && (
         <div className="order-limits-box">
-          <h3 className="dashboard__section-title">محدودیت سفارش (وزن طلا و مبلغ)</h3>
+          <h3 className="dashboard__section-title">محدودیت سفارش و مدت شمارش</h3>
           <div className="order-limits-box__grid">
             <label className="order-limits-box__field">
               <span>حداقل وزن (گرم ۱۸)</span>
@@ -288,7 +295,15 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
               <input type="number" value={limitsDraft.max_amount}
                 onChange={(e) => setLimitsDraft({ ...limitsDraft, max_amount: e.target.value })} />
             </label>
+            <label className="order-limits-box__field">
+              <span>مدت شمارش سفارش (ثانیه، پیش‌فرض ۱۲۰)</span>
+              <input type="number" min="15" max="1800" value={limitsDraft.pending_seconds ?? 120}
+                onChange={(e) => setLimitsDraft({ ...limitsDraft, pending_seconds: e.target.value })} />
+            </label>
           </div>
+          <p className="order-limits-box__note">
+            با تمام شدن این زمان، سفارش از میز کارشناس و از ربات خارج می‌شود.
+          </p>
           <button className="order-limits-box__save" disabled={limitsBusy} onClick={handleSaveLimits}>
             {limitsBusy ? "در حال ذخیره…" : "ذخیره محدودیت‌ها"}
           </button>

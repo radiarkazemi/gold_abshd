@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.models_db import AppSetting, ExpertHedgeSideEnum, Order
 from app.services import expert_desk, price_cards
-from app.services.orders import decide_order, weight_equivalent
+from app.services.orders import decide_order, is_active_pending, weight_equivalent
 
 logger = logging.getLogger(__name__)
 
@@ -498,6 +498,7 @@ def _tick(db: Session) -> dict:
 
     pending_ids = [o.id for o in expert_desk._pending_orders(db)]
     pending = []
+    by_id = {}
     if pending_ids:
         loaded = (
             db.query(Order)
@@ -538,6 +539,9 @@ def _tick(db: Session) -> dict:
     errors = []
     accepted_now: set = set()
     for row in plan["accept"]:
+        current = by_id.get(row["id"])
+        if current is None or not is_active_pending(current):
+            continue
         try:
             decide_order(db, row["id"], "accepted")
             accepted_briefs.append(briefs[row["id"]])
@@ -800,7 +804,9 @@ def allow_order_for_bot(db: Session, order_id: str) -> Order:
         raise HTTPException(status_code=400, detail="فقط سفارش در انتظار را می‌توان به ربات داد")
     order.bot_include = True
     # Fresh window so the click itself cannot eat the last seconds.
-    order.pending_deadline_at = datetime.utcnow() + timedelta(seconds=settings.ORDER_PENDING_SECONDS)
+    from app.services.order_limits import get_pending_seconds
+
+    order.pending_deadline_at = datetime.utcnow() + timedelta(seconds=get_pending_seconds(db))
     order.updated_at = datetime.utcnow()
     db.add(order)
     db.commit()

@@ -17,6 +17,58 @@ KEYS = {
     "min_amount": ("order_limit_min_amount", lambda: 0.0),
     "max_amount": ("order_limit_max_amount", lambda: 0.0),  # 0 = no limit
 }
+PENDING_SECONDS_KEY = "order_pending_seconds"
+MIN_PENDING_SECONDS = 15
+MAX_PENDING_SECONDS = 1800
+
+
+def _default_pending_seconds() -> int:
+    try:
+        value = int(settings.ORDER_PENDING_SECONDS or 120)
+    except (TypeError, ValueError):
+        value = 120
+    if value < MIN_PENDING_SECONDS or value > MAX_PENDING_SECONDS:
+        return 120
+    return value
+
+
+def get_pending_seconds(db: Session | None = None) -> int:
+    """How long a new order stays on the desk and in the bot. Default is 2 minutes."""
+    if db is None:
+        return _default_pending_seconds()
+    try:
+        row = db.query(AppSetting).filter(AppSetting.key == PENDING_SECONDS_KEY).first()
+        raw = getattr(row, "value", None) if row is not None else None
+        if raw is None or str(raw).strip() == "":
+            return _default_pending_seconds()
+        value = int(float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return _default_pending_seconds()
+    if value < MIN_PENDING_SECONDS or value > MAX_PENDING_SECONDS:
+        return _default_pending_seconds()
+    return value
+
+
+def set_pending_seconds(db: Session, value: int, *, commit: bool = True) -> int:
+    from fastapi import HTTPException
+
+    try:
+        seconds = int(value)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="مدت شمارش باید عدد باشد")
+    if seconds < MIN_PENDING_SECONDS or seconds > MAX_PENDING_SECONDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"مدت شمارش باید بین {MIN_PENDING_SECONDS} و {MAX_PENDING_SECONDS} ثانیه باشد",
+        )
+    row = db.query(AppSetting).filter(AppSetting.key == PENDING_SECONDS_KEY).first()
+    if row:
+        row.value = str(seconds)
+    else:
+        db.add(AppSetting(key=PENDING_SECONDS_KEY, value=str(seconds)))
+    if commit:
+        db.commit()
+    return seconds
 
 
 def get_order_limits(db: Session) -> dict:
@@ -28,10 +80,13 @@ def get_order_limits(db: Session) -> dict:
 
 
 def set_order_limits(db: Session, **updates: float) -> dict:
-    """Pass any subset of min_weight/max_weight/min_amount/max_amount;
+    """Pass any subset of min_weight/max_weight/min_amount/max_amount/pending_seconds;
     unset ones are left as-is."""
     for field, value in updates.items():
         if value is None:
+            continue
+        if field == "pending_seconds":
+            set_pending_seconds(db, int(value), commit=False)
             continue
         if field not in KEYS:
             continue
@@ -43,7 +98,9 @@ def set_order_limits(db: Session, **updates: float) -> dict:
             row = AppSetting(key=key, value=str(value))
             db.add(row)
     db.commit()
-    return get_order_limits(db)
+    saved = get_order_limits(db)
+    saved["pending_seconds"] = get_pending_seconds(db)
+    return saved
 
 
 def _primary_gold_gram18_buy_unit(db: Session, user) -> float | None:
@@ -143,7 +200,7 @@ def get_effective_limits(db: Session, user) -> dict:
     kyc_status = getattr(user, "kyc_status", None) or "none"
     result["kyc_status"] = kyc_status
     result["kyc_approved"] = kyc_status == "approved"
-    result["pending_seconds"] = int(settings.ORDER_PENDING_SECONDS)
+    result["pending_seconds"] = get_pending_seconds(db)
     if role:
         for field in ("min_weight", "max_weight", "min_amount", "max_amount"):
             override = getattr(role, field, None)

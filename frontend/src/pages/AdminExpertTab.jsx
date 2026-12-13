@@ -18,6 +18,7 @@ import ExpertTehranLedger from "../components/ExpertTehranLedger";
 import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
+import { remainingFromOrder } from "../utils/orderCountdown";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -415,7 +416,12 @@ export default function AdminExpertTab({ refreshSignal }) {
   const reload = useCallback(() => {
     fetchExpertDesk()
       .then((data) => {
-        setDesk(data);
+        const open = (rows) => (rows || []).filter((order) => remainingFromOrder(order) > 0);
+        setDesk({
+          ...data,
+          buy_orders: open(data?.buy_orders),
+          sell_orders: open(data?.sell_orders),
+        });
         setError("");
       })
       .catch((e) => {
