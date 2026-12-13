@@ -144,8 +144,10 @@
   margin-bottom: 6px;
 }
 
-.field__input {
+.field__input,
+.field__textarea {
   width: 100%;
+  box-sizing: border-box;
   background: var(--surface-raised);
   border: 1px solid var(--hairline);
   border-radius: var(--radius-sm);
@@ -154,12 +156,19 @@
   font-size: 15px;
 }
 
-.field__input:focus {
+.field__textarea {
+  display: block;
+  resize: vertical;
+}
+
+.field__input:focus,
+.field__textarea:focus {
   border-color: var(--gold-dim);
 }
 
 @media (max-width: 899px) {
-  .field__input {
+  .field__input,
+  .field__textarea {
     font-size: 16px;
   }
 }
