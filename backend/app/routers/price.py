@@ -7,7 +7,7 @@ from app.price_service import price_service
 from app.services import price_cards
 from app.ws_manager import manager
 from app.config import settings
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.admin_auth import get_current_admin, require_permission
 from app.schemas.order import OrderLimitsOut, OrderLimitsUpdateIn
 from app.services.order_limits import get_order_limits, set_order_limits, get_effective_limits
@@ -78,14 +78,21 @@ async def update_order_limits(
 
 
 @router.websocket("/ws/price")
-async def ws_price(websocket: WebSocket, db: Session = Depends(get_db)):
+async def ws_price(websocket: WebSocket):
     await manager.connect_price(websocket)
+    # Snapshot and release the DB connection before the socket stays open.
+    # Holding it for the life of the tab exhausted the pool and left
+    # POST /api/orders waiting on «در حال ارسال…».
+    db = SessionLocal()
     try:
-        # اولین پیام: قیمت فعلی رو بلافاصله بفرست (obfuscated - see manager.broadcast_price)
-        await websocket.send_text(
-            json.dumps({"payload": encode_payload(_current_payload(db))})
-        )
+        opening = json.dumps({"payload": encode_payload(_current_payload(db))})
+    finally:
+        db.close()
+    try:
+        await websocket.send_text(opening)
         while True:
             await websocket.receive_text()  # فقط برای نگه‌داشتن اتصال زنده
     except WebSocketDisconnect:
+        pass
+    finally:
         manager.disconnect_price(websocket)
