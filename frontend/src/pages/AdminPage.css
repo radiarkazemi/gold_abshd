@@ -925,6 +925,9 @@
 }
 
 .notice-editor__textarea {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
   min-height: 160px;
   resize: vertical;
   line-height: 1.9;
