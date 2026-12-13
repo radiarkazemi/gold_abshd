@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { formatTehranDateTime, tehranDayKey, tehranThisWeekExcludingToday, tehranTodayKey } from "../utils/tehranTime";
+import { formatTehranDateTime, serverDateMs, tehranDayKey, tehranThisWeekExcludingToday, tehranTodayKey } from "../utils/tehranTime";
 import {
   fetchMyOrders,
   fetchMyLedger,
@@ -19,7 +19,7 @@ import { useTheme } from "../context/ThemeContext";
 import BottomTabBar from "../components/BottomTabBar";
 import JalaliDateInput from "../components/JalaliDateInput";
 import ReceiptPreviewModal from "../components/ReceiptPreviewModal";
-import { orderSideShort, sortOrdersByTimeDesc } from "../utils/orderLabels";
+import { ledgerDocCardSide, ledgerDocIsShopEntry, orderSideShort, sortOrdersByTimeDesc } from "../utils/orderLabels";
 
 const AMOUNT_LABEL = { weight: "گرم ۱۸", amount: "تومان" };
 const STATUS_LABEL = {
@@ -56,6 +56,72 @@ function unitPriceForOrder(order, priceLabelMode) {
 
 function formatDate(iso) {
   return formatTehranDateTime(iso);
+}
+
+function shopDetail(doc) {
+  const bits = [];
+  const text = String(doc.explanation || "").trim();
+  if (text) bits.push(text);
+  if (doc.ayar != null && Number(doc.ayar) !== 0) {
+    bits.push(`عیار ${fa(Number(doc.ayar), { maximumFractionDigits: 2 })}`);
+  }
+  if (doc.ang) bits.push(`انگ ${doc.ang}`);
+  if (doc.lab_name) bits.push(`آزمایشگاه ${doc.lab_name}`);
+  return bits.join(" · ");
+}
+
+function ShopLedgerCard({ doc }) {
+  const side = ledgerDocCardSide(doc);
+  const weight = Number(doc.weight) || 0;
+  const money = Number(doc.money) || 0;
+  const unit = doc.mazaneh != null ? Number(doc.mazaneh) : (doc.fi != null ? Number(doc.fi) : null);
+  const detail = shopDetail(doc);
+  const when = doc.created_at
+    ? formatDate(doc.created_at)
+    : (doc.zaman_sabt || doc.tarikh || "—");
+  return (
+    <div className={`history-card history-card--${side}`}>
+      <div className="history-card__top">
+        <span className={`order-card__badge order-card__badge--${side}`}>
+          {doc.doc_type}
+        </span>
+        <span className="manual-order-tag">دستی</span>
+        <span className="history-card__status history-card__status--accepted">ثبت شده</span>
+      </div>
+      <div className="history-card__rows">
+        {weight ? (
+          <div className="history-card__row">
+            <span className="history-card__row-label">مقدار</span>
+            <span className="history-card__row-value">
+              {fa(weight, { maximumFractionDigits: 3 })} گرم
+            </span>
+          </div>
+        ) : null}
+        {unit != null && Number.isFinite(unit) && unit !== 0 ? (
+          <div className="history-card__row">
+            <span className="history-card__row-label">فی (مثقال)</span>
+            <span className="history-card__row-value">{fa(Math.round(Math.abs(unit)))} تومان</span>
+          </div>
+        ) : null}
+        {money ? (
+          <div className="history-card__row">
+            <span className="history-card__row-label">مبلغ</span>
+            <span className="history-card__row-value">{fa(Math.round(Math.abs(money)))} تومان</span>
+          </div>
+        ) : null}
+        {detail ? (
+          <div className="history-card__row">
+            <span className="history-card__row-label">توضیحات</span>
+            <span className="history-card__row-value">{detail}</span>
+          </div>
+        ) : null}
+        <div className="history-card__row">
+          <span className="history-card__row-label">زمان</span>
+          <span className="history-card__row-value">{when}</span>
+        </div>
+      </div>
+    </div>
+  );
 }
 
 export default function MyOrdersPage() {
@@ -144,6 +210,32 @@ export default function MyOrdersPage() {
   });
 
   const visibleSorted = useMemo(() => sortOrdersByTimeDesc(visible), [visible]);
+
+  const shopCards = useMemo(() => {
+    if (filter && filter !== "accepted") return [];
+    return (ledgerDocs || []).filter((doc) => {
+      if (!ledgerDocIsShopEntry(doc) || !doc.doc_type) return false;
+      const day = doc.created_at ? tehranDayKey(doc.created_at) : null;
+      if ((dateFrom || dateTo) && !day) return false;
+      if (dateFrom && day < dateFrom) return false;
+      if (dateTo && day > dateTo) return false;
+      return true;
+    });
+  }, [ledgerDocs, filter, dateFrom, dateTo]);
+
+  const visibleCards = useMemo(() => {
+    const app = visibleSorted.map((order) => ({
+      kind: "app",
+      at: serverDateMs(order.created_at),
+      order,
+    }));
+    const shop = shopCards.map((doc) => ({
+      kind: "shop",
+      at: serverDateMs(doc.created_at),
+      doc,
+    }));
+    return [...app, ...shop].sort((a, b) => b.at - a.at);
+  }, [visibleSorted, shopCards]);
 
   const pdfOrders = useMemo(
     () => visibleSorted.filter((o) => o.status === "accepted"),
@@ -308,11 +400,18 @@ export default function MyOrdersPage() {
 
       {loading ? (
         <p className="myorders__empty">در حال بارگذاری…</p>
-      ) : visibleSorted.length === 0 ? (
+      ) : visibleCards.length === 0 ? (
         <p className="myorders__empty">سفارشی برای نمایش نیست.</p>
       ) : (
         <div className="myorders__list">
-          {visibleSorted.map((order) => (
+          {visibleCards.map((card) => {
+            if (card.kind === "shop") {
+              return (
+                <ShopLedgerCard key={`tahesab:${card.doc.id || card.doc.factor_code}`} doc={card.doc} />
+              );
+            }
+            const order = card.order;
+            return (
             <div key={order.id} className={`history-card history-card--${order.side}`}>
               <div className="history-card__top">
                 <span className={`order-card__badge order-card__badge--${order.side}`}>
@@ -423,7 +522,8 @@ export default function MyOrdersPage() {
                 </button>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
       {preview && (
