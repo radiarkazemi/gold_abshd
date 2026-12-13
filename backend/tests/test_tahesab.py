@@ -1348,6 +1348,7 @@ def test_parse_asnad_rows_running_balance_and_full_app_sharh():
     rows = tahesab.parse_asnad_rows(payload)
     assert len(rows) == 2
     assert rows[0]["doc_type"] == "فروش طلا"
+    assert rows[0]["is_shop_entry"] is False
     assert rows[0]["explanation"] == "اپ خرید طلا کد مشتری 1002 سفارش a183e7af"
     assert rows[0]["money"] == -53409668.0  # unscaled /10
     assert rows[0]["mazaneh"] == 115680000.0  # unscaled /10
@@ -1356,6 +1357,7 @@ def test_parse_asnad_rows_running_balance_and_full_app_sharh():
     assert rows[0]["no_kar"] == ""
     assert rows[0]["fi"] is None
     assert rows[1]["doc_type"] == "ورود متفرقه"
+    assert rows[1]["is_shop_entry"] is True
     assert rows[1]["weight"] == 24.33
     assert rows[1]["cash_balance"] == 638037758.0
     assert rows[1]["mazaneh"] is None
@@ -1395,6 +1397,7 @@ def test_parse_asnad_rows_abshode_lab_and_ang():
     assert len(rows) == 2
     out = rows[0]
     assert out["doc_type"] == "خروج آبشده"
+    assert out["is_shop_entry"] is True
     assert out["weight"] == 22.3
     assert out["tabdil_vazn"] == -22.241
     assert out["ayar"] == 748.0
@@ -1402,6 +1405,30 @@ def test_parse_asnad_rows_abshode_lab_and_ang():
     assert out["ang"] == "07530"
     assert out["is_abshode"] is True
     assert rows[1]["ang"] == "3424"
+
+
+def test_shop_entry_follows_the_tahesab_user_not_the_sharh():
+    payload = {
+        "1": {
+            "ID": 1,
+            "NO": "پولی کردن",
+            "User": "مدير",
+            "Sharh1": "اپ پرداخت کد مشتری 1002 سفارش aaaa",
+            "Mali": 1000,
+        },
+        "2": {
+            "ID": 2,
+            "NO": "خرید آبشده",
+            "User": "API",
+            "Sharh1": "اپ فروش طلا کد مشتری 1002 سفارش bbbb",
+            "Vazn": 1,
+        },
+    }
+    rows = tahesab.parse_asnad_rows(payload)
+    assert rows[0]["doc_type"] == "پولی کردن"
+    assert rows[0]["is_shop_entry"] is True
+    assert rows[1]["doc_type"] == "خرید آبشده"
+    assert rows[1]["is_shop_entry"] is False
 
 
 def test_apply_asnad_payload_drops_a_sanad_removed_in_tahesab():

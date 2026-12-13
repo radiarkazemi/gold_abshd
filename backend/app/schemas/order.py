@@ -107,6 +107,9 @@ class LedgerDocOut(BaseModel):
     money: float = 0.0
     gold_balance: float = 0.0
     cash_balance: float = 0.0
+    # True when a person entered this سند in Tahesab. None on a cache
+    # written before the flag existed; the orders page then uses شرح.
+    is_shop_entry: Optional[bool] = None
 
 
 class LedgerOut(BaseModel):

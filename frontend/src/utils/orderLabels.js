@@ -206,6 +206,26 @@ export function buildCustomerLedgerDocs(orders, { priceLabelMode = "mesghal_and_
  * Map /api/my/ledger docs (DoListAsnad) into the PDF row shape.
  * These already include Tahesab running ته حساب طلا / نقد.
  */
+/**
+ * A سند typed in Tahesab, not posted by the app.
+ * Missing flag (older cache) falls back to شرح: app rows start with اپ.
+ */
+export function ledgerDocIsShopEntry(doc) {
+  if (typeof doc?.is_shop_entry === "boolean") return doc.is_shop_entry;
+  const user = String(doc?.user || "").trim().toUpperCase();
+  if (user === "API") return false;
+  if (user) return true;
+  return !String(doc?.explanation || "").trim().startsWith("اپ");
+}
+
+/** Card accent. Tahesab names are shop-centric: فروش/ورود is the customer's buy. */
+export function ledgerDocCardSide(doc) {
+  const kind = String(doc?.doc_type || "");
+  if (/فروش|ورود/.test(kind)) return "buy";
+  if (/خريد|خرید|خروج/.test(kind)) return "sell";
+  return "cash";
+}
+
 /** Rows that carry وزن/عیار/آزمایشگاه/انگ detail (آبشده، متفرقه، …). */
 export function ledgerRowHasMetalDetail(row) {
   const t = row?.doc_type || row?.docType || "";

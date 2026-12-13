@@ -123,11 +123,27 @@
   border-inline-start-color: var(--sell);
 }
 
+.history-card--cash {
+  border-inline-start-color: var(--gold);
+}
+
 .history-card__top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
   margin-bottom: 12px;
+}
+
+.history-card .order-card__badge {
+  white-space: normal;
+  line-height: 1.35;
+}
+
+.order-card__badge--cash {
+  background: rgba(201, 162, 39, 0.18);
+  color: var(--gold-bright);
 }
 
 .history-card__status {

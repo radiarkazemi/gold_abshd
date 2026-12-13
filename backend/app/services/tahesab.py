@@ -392,6 +392,7 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
         explanation = str(sharh).strip() if sharh else ""
         if api_user.upper() == "API" and not explanation:
             explanation = "اپ"
+        shop_entry = _is_shop_entered_asnad(api_user, explanation)
         mazaneh_val = (
             _unscale_amount(_to_float(mazaneh_raw)) if mazaneh_raw is not None else None
         )
@@ -412,6 +413,7 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
                 "fi": fi_val,
                 "doc_type": str(no),
                 "explanation": explanation,
+                "is_shop_entry": shop_entry,
                 "weight": weight,
                 "tabdil_vazn": tabdil,
                 "ayar": _to_float(ayar_raw) if ayar_raw is not None else None,
@@ -436,6 +438,21 @@ def parse_asnad_rows(payload: Any) -> list[dict[str, Any]]:
 
     rows.sort(key=sort_key)
     return rows
+
+
+def _is_shop_entered_asnad(api_user: str, explanation: str) -> bool:
+    """True when this سند was typed in Tahesab, not posted by the app.
+
+    The app's bridge user is API. A named Tahesab user is a person at the
+    shop. Rows with no user stay shop entries unless the شرح is one the
+    app writes (it starts with اپ).
+    """
+    user = (api_user or "").strip().upper()
+    if user == "API":
+        return False
+    if user:
+        return True
+    return not (explanation or "").strip().startswith("اپ")
 
 
 def apply_asnad_payload(db: Session, user, payload: Any, *, requested_at: datetime | None = None) -> int:
