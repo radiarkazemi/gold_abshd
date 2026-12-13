@@ -344,6 +344,18 @@
   font-size: 12px;
 }
 
+.expert-intake__table input,
+.expert-intake__table select {
+  width: 110px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.expert-intake__actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
 .expert-stat {
   --accent: var(--gold);
   background: var(--surface);

@@ -199,16 +199,61 @@ def live_intake_quote(db: Session, book: str) -> float | None:
     return float(val)
 
 
-def add_shop_intake(db: Session, book: str, weight_gram18: float, created_by: str | None = None) -> ShopBookIntake:
-    """Add عیار ۷۵۰ grams the shop already holds onto today's مانده."""
-    if book not in SHOP_INTAKE_BOOKS:
-        raise HTTPException(status_code=400, detail="فقط مانده آبشده و متفرقه وزن فروشگاه می‌گیرد")
+def _shop_intake_grams(weight_gram18: float) -> float:
     try:
         grams = float(weight_gram18)
     except (TypeError, ValueError):
         raise HTTPException(status_code=400, detail="وزن نامعتبر است")
     if grams != grams or grams <= 0 or grams > 100_000:
         raise HTTPException(status_code=400, detail="وزن باید بیشتر از صفر و تا ۱۰۰٬۰۰۰ گرم باشد")
+    return grams
+
+
+def _require_shop_book(book: str) -> str:
+    if book not in SHOP_INTAKE_BOOKS:
+        raise HTTPException(status_code=400, detail="فقط مانده آبشده و متفرقه وزن فروشگاه می‌گیرد")
+    return book
+
+
+def shop_intake_out(row: ShopBookIntake) -> dict:
+    weight = float(row.weight_gram18 or 0)
+    consumed = float(row.consumed_weight or 0)
+    return {
+        "id": row.id,
+        "book": row.book,
+        "weight_gram18": weight,
+        "consumed_weight": consumed,
+        "open_weight": max(0.0, weight - consumed),
+        "created_by": row.created_by,
+        "created_at": row.created_at,
+    }
+
+
+def _kick_bot_after_intake(db: Session) -> None:
+    try:
+        from app.services import expert_bot
+
+        if expert_bot.is_enabled(db):
+            expert_bot.run_once(db)
+    except Exception:
+        logger.exception("[expert] bot pass after shop intake failed")
+
+
+def _shop_intake_today(db: Session, intake_id: str) -> ShopBookIntake:
+    row = db.query(ShopBookIntake).filter(ShopBookIntake.id == intake_id).first()
+    if row is None:
+        raise HTTPException(status_code=404, detail="این وزن فروشگاه پیدا نشد")
+    start, end = _tehran_today_bounds_utc_naive()
+    created = row.created_at
+    if created is None or created < start or created >= end:
+        raise HTTPException(status_code=400, detail="فقط وزن امروز قابل ویرایش است")
+    return row
+
+
+def add_shop_intake(db: Session, book: str, weight_gram18: float, created_by: str | None = None) -> ShopBookIntake:
+    """Add عیار ۷۵۰ grams the shop already holds onto today's مانده."""
+    book = _require_shop_book(book)
+    grams = _shop_intake_grams(weight_gram18)
     row = ShopBookIntake(
         book=book,
         weight_gram18=grams,
@@ -220,14 +265,36 @@ def add_shop_intake(db: Session, book: str, weight_gram18: float, created_by: st
     db.add(row)
     db.commit()
     db.refresh(row)
-    try:
-        from app.services import expert_bot
-
-        if expert_bot.is_enabled(db):
-            expert_bot.run_once(db)
-    except Exception:
-        logger.exception("[expert] bot pass after shop intake failed")
+    _kick_bot_after_intake(db)
     return row
+
+
+def update_shop_intake(db: Session, intake_id: str, book: str, weight_gram18: float) -> ShopBookIntake:
+    """Change today's shop row. The weight stays at least the grams already used."""
+    row = _shop_intake_today(db, intake_id)
+    book = _require_shop_book(book)
+    grams = _shop_intake_grams(weight_gram18)
+    consumed = float(row.consumed_weight or 0)
+    if grams + 1e-9 < consumed:
+        raise HTTPException(
+            status_code=400,
+            detail=f"حداقل وزن {consumed:.3f} گرم است، چون این مقدار در معامله استفاده شده",
+        )
+    if row.book != book:
+        row.quote = live_intake_quote(db, book)
+    row.book = book
+    row.weight_gram18 = grams
+    db.commit()
+    db.refresh(row)
+    _kick_bot_after_intake(db)
+    return row
+
+
+def delete_shop_intake(db: Session, intake_id: str) -> None:
+    row = _shop_intake_today(db, intake_id)
+    db.delete(row)
+    db.commit()
+    _kick_bot_after_intake(db)
 
 
 def order_book(order) -> str:
@@ -675,6 +742,7 @@ def get_desk(db: Session) -> dict:
         "bot": _bot_state(db),
         "motaferaghe_ayar": _motaferaghe_ayar(db),
         "price_gaps": _price_gaps(db),
+        "shop_intakes": [shop_intake_out(row) for row in reversed(intakes)],
     }
 
 

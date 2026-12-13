@@ -193,6 +193,16 @@ class ExpertPriceGapsIn(BaseModel):
     motaferaghe_kartkhan: int
 
 
+class ShopIntakeOut(BaseModel):
+    id: str
+    book: str
+    weight_gram18: float
+    consumed_weight: float = 0.0
+    open_weight: float = 0.0
+    created_by: Optional[str] = None
+    created_at: Optional[datetime] = None
+
+
 class ExpertDeskOut(BaseModel):
     buy_orders: list[dict]  # pending only — board left column
     sell_orders: list[dict]  # pending only — board right column
@@ -209,6 +219,7 @@ class ExpertDeskOut(BaseModel):
     # عیار the desk uses to show متفرقه as عیار 750. Tahesab stays on 740.
     motaferaghe_ayar: float = 745.0
     price_gaps: ExpertPriceGaps = ExpertPriceGaps()
+    shop_intakes: list[ShopIntakeOut] = []
 
 
 class ExpertMotaferagheAyarIn(BaseModel):

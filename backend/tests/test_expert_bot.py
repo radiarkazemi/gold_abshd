@@ -1034,6 +1034,52 @@ def test_shop_intake_sits_on_the_sell_side_until_a_cross_book_match():
     lot = SimpleNamespace(id="shop", consumed_weight=1)
     expert_desk.consume_shop_intakes([lot], {"shop": 4})
     assert lot.consumed_weight == 5
+    shown = expert_desk.shop_intake_out(
+        SimpleNamespace(
+            id="shop-1",
+            book="abshode",
+            weight_gram18=10,
+            consumed_weight=4,
+            created_by="desk",
+            created_at=None,
+        )
+    )
+    assert shown["open_weight"] == 6
+    assert shown["book"] == "abshode"
+
+
+def test_shop_intake_edit_and_delete_today_row():
+    from datetime import datetime
+    from unittest.mock import MagicMock, patch
+    from fastapi import HTTPException
+    from app.services import expert_desk
+
+    row = SimpleNamespace(
+        id="shop-1",
+        book="abshode",
+        weight_gram18=10.0,
+        consumed_weight=4.0,
+        quote=1.0,
+        created_by="desk",
+        created_at=datetime.utcnow(),
+    )
+    db = MagicMock()
+    db.query.return_value.filter.return_value.first.return_value = row
+    with patch.object(expert_desk, "live_intake_quote", return_value=110_000_000), patch.object(
+        expert_desk, "_kick_bot_after_intake"
+    ):
+        expert_desk.update_shop_intake(db, "shop-1", "motaferaghe", 6)
+        assert row.book == "motaferaghe"
+        assert row.weight_gram18 == 6
+        assert row.quote == 110_000_000
+        try:
+            expert_desk.update_shop_intake(db, "shop-1", "abshode", 3)
+        except HTTPException as exc:
+            assert exc.status_code == 400
+        else:
+            raise AssertionError("weight below the grams already used")
+        expert_desk.delete_shop_intake(db, "shop-1")
+    db.delete.assert_called_once_with(row)
     for bad_book, bad_weight in (("kartkhan", 1), ("abshode", 0), ("abshode", -2), ("motaferaghe", "no")):
         try:
             expert_desk.add_shop_intake(None, bad_book, bad_weight)

@@ -12,6 +12,8 @@ import {
   setMotaferagheAyar,
   setExpertPriceGaps,
   addShopBookIntake,
+  updateShopBookIntake,
+  deleteShopBookIntake,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -253,6 +255,150 @@ function ShopIntakeRow({ book, title, added, onSaved }) {
         <small>افزوده امروز: {fa(added, { maximumFractionDigits: 3 })} گرم</small>
       )}
     </form>
+  );
+}
+
+const SHOP_BOOKS = [
+  ["abshode", "آبشده"],
+  ["motaferaghe", "متفرقه"],
+];
+
+function shopBookTitle(book) {
+  return SHOP_BOOKS.find(([key]) => key === book)?.[1] || book;
+}
+
+function ShopIntakeTable({ rows, onSaved }) {
+  const [editingId, setEditingId] = useState(null);
+  const [draftBook, setDraftBook] = useState("abshode");
+  const [draftWeight, setDraftWeight] = useState("");
+  const [busyId, setBusyId] = useState(null);
+
+  function startEdit(row) {
+    setEditingId(row.id);
+    setDraftBook(row.book || "abshode");
+    setDraftWeight(String(row.weight_gram18 ?? ""));
+  }
+
+  async function saveEdit(row) {
+    const grams = Number(String(draftWeight).replace(/,/g, ""));
+    if (!Number.isFinite(grams) || grams <= 0) {
+      alert("وزن را به گرم وارد کنید");
+      return;
+    }
+    setBusyId(row.id);
+    try {
+      await updateShopBookIntake(row.id, { book: draftBook, weightGram18: grams });
+      setEditingId(null);
+      onSaved();
+    } catch (e) {
+      alert(e.message || "ویرایش وزن ناموفق بود");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function removeRow(row) {
+    const title = shopBookTitle(row.book);
+    const grams = fa(row.weight_gram18, { maximumFractionDigits: 3 });
+    if (!confirm(`وزن ${grams} گرم از مانده ${title} حذف شود؟`)) return;
+    setBusyId(row.id);
+    try {
+      await deleteShopBookIntake(row.id);
+      if (editingId === row.id) setEditingId(null);
+      onSaved();
+    } catch (e) {
+      alert(e.message || "حذف وزن ناموفق بود");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="expert-hedges__table-wrap">
+      <table className="expert-hedges__table expert-intake__table">
+        <thead>
+          <tr>
+            <th>زمان</th>
+            <th>مانده</th>
+            <th>وزن</th>
+            <th>باز</th>
+            <th>عملیات</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.length === 0 && (
+            <tr>
+              <td colSpan={5}>هنوز وزن فروشگاهی ثبت نشده</td>
+            </tr>
+          )}
+          {rows.map((row) => {
+            const editing = editingId === row.id;
+            const busy = busyId === row.id;
+            return (
+              <tr key={row.id}>
+                <td>{formatTehranTime(row.created_at)}</td>
+                <td>
+                  {editing ? (
+                    <select
+                      value={draftBook}
+                      onChange={(e) => setDraftBook(e.target.value)}
+                      aria-label="مانده"
+                      disabled={busy}
+                    >
+                      {SHOP_BOOKS.map(([key, title]) => (
+                        <option key={key} value={key}>{title}</option>
+                      ))}
+                    </select>
+                  ) : (
+                    shopBookTitle(row.book)
+                  )}
+                </td>
+                <td>
+                  {editing ? (
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.001"
+                      inputMode="decimal"
+                      value={draftWeight}
+                      onChange={(e) => setDraftWeight(e.target.value)}
+                      aria-label="وزن گرم"
+                      disabled={busy}
+                    />
+                  ) : (
+                    `${fa(row.weight_gram18, { maximumFractionDigits: 3 })} گرم`
+                  )}
+                </td>
+                <td>{fa(row.open_weight, { maximumFractionDigits: 3 })} گرم</td>
+                <td>
+                  <span className="expert-intake__actions">
+                    {editing ? (
+                      <>
+                        <button type="button" className="expert-btn expert-btn--ok" disabled={busy} onClick={() => saveEdit(row)}>
+                          ذخیره
+                        </button>
+                        <button type="button" className="expert-btn" disabled={busy} onClick={() => setEditingId(null)}>
+                          انصراف
+                        </button>
+                      </>
+                    ) : (
+                      <>
+                        <button type="button" className="expert-btn" disabled={busy} onClick={() => startEdit(row)}>
+                          ویرایش
+                        </button>
+                        <button type="button" className="expert-btn expert-btn--no" disabled={busy} onClick={() => removeRow(row)}>
+                          حذف
+                        </button>
+                      </>
+                    )}
+                  </span>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }
 
@@ -976,6 +1122,7 @@ export default function AdminExpertTab({ refreshSignal }) {
           added={Number(books.find((b) => b.key === "motaferaghe")?.shop_added_weight) || 0}
           onSaved={reload}
         />
+        <ShopIntakeTable rows={desk.shop_intakes || []} onSaved={reload} />
       </section>
 
       <div className="expert-explanation">

@@ -20,6 +20,7 @@ from app.schemas.expert import (
     ExpertMotaferagheAyarIn,
     ExpertPriceGapsIn,
     ShopIntakeIn,
+    ShopIntakeOut,
 )
 from app.services import expert_desk, expert_bot
 
@@ -147,12 +148,29 @@ async def add_shop_intake(
         payload.weight_gram18,
         created_by=admin.get("username"),
     )
-    return {
-        "id": row.id,
-        "book": row.book,
-        "weight_gram18": row.weight_gram18,
-        "quote": row.quote,
-    }
+    return expert_desk.shop_intake_out(row)
+
+
+@router.patch("/shop-intake/{intake_id}", response_model=ShopIntakeOut)
+async def edit_shop_intake(
+    intake_id: str,
+    payload: ShopIntakeIn,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("expert")),
+):
+    """Change the book or the grams on a shop weight added today."""
+    row = expert_desk.update_shop_intake(db, intake_id, payload.book, payload.weight_gram18)
+    return expert_desk.shop_intake_out(row)
+
+
+@router.delete("/shop-intake/{intake_id}")
+async def remove_shop_intake(
+    intake_id: str,
+    db: Session = Depends(get_db),
+    _admin=Depends(require_permission("expert")),
+):
+    expert_desk.delete_shop_intake(db, intake_id)
+    return {"ok": True}
 
 
 @router.post("/hedges", response_model=ExpertHedgeOut)
