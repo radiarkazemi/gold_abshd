@@ -161,3 +161,4 @@ class OrderLimitsUpdateIn(BaseModel):
     max_weight: float | None = None
     min_amount: float | None = None
     max_amount: float | None = None
+    pending_seconds: int | None = None
