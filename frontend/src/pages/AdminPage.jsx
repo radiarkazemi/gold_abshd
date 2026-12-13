@@ -33,6 +33,7 @@ import { orderGoldWeight, orderTotalMoney, summarizeOrders } from "../utils/orde
 import { formatCashStatus } from "../utils/balanceFormat";
 import { shouldShowInOrdersTable, withoutStuckRequests } from "../utils/adminOrderQueue";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
+import { lacksShopBalance, shopBalanceTitle } from "../utils/accountBalance";
 
 function fa(n, opts) {
   return Number(n).toLocaleString("fa-IR", opts);
@@ -516,6 +517,9 @@ function AdminPanel({ onLogout, identity }) {
                           {SIDE_LABEL[order.side]}
                         </span>
                         {order.is_manual && <span className="manual-order-tag">دستی</span>}
+                        {lacksShopBalance(order) && (
+                          <span className="order-balance-tag" title={shopBalanceTitle(order)}>بدون مانده</span>
+                        )}
                         {priceMove && <span className="order-price-changed-tag">قیمت تغییر کرد</span>}
                       </td>
                       <td data-label="وزن طلا">{fa(orderGoldWeight(order), { maximumFractionDigits: 3 })} گرم۱۸</td>

@@ -711,6 +711,13 @@
   font-family: var(--font-display);
 }
 
+.expert-card__customer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
 .expert-card__hedged {
   margin: 0;
   font-size: 11px;
@@ -836,6 +843,14 @@
   color: var(--gold-bright, var(--gold));
   border-color: color-mix(in srgb, var(--gold) 55%, var(--hairline));
   background: color-mix(in srgb, var(--gold) 14%, transparent);
+}
+
+.expert-card__customer .expert-pill--empty {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--expert-orange);
+  border-color: color-mix(in srgb, var(--sell) 55%, var(--hairline));
+  background: color-mix(in srgb, var(--sell) 10%, transparent);
 }
 
 .expert-assign__row {

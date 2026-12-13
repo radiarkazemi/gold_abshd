@@ -19,6 +19,7 @@ import JalaliDateInput from "../components/JalaliDateInput";
 import FormattedNumberInput from "../components/FormattedNumberInput";
 import { formatTehranTime, tehranTodayKey, tehranYesterdayKey } from "../utils/tehranTime";
 import { remainingFromOrder } from "../utils/orderCountdown";
+import { lacksShopBalance, shopBalanceTitle } from "../utils/accountBalance";
 import "./AdminExpertTab.css";
 
 function pickPrimaryGoldCard(cards) {
@@ -330,8 +331,15 @@ function CompactOrderCard({
       <div className="expert-card__grid">
         <div>
           <span className="expert-card__label">مشتری</span>
-          <strong>
-            {order.customer_name || "بدون نام"} #{order.customer_code}
+          <strong className="expert-card__customer">
+            <span>
+              {order.customer_name || "بدون نام"} #{order.customer_code}
+            </span>
+            {lacksShopBalance(order) && (
+              <span className="expert-pill expert-pill--empty" title={shopBalanceTitle(order)}>
+                بدون مانده
+              </span>
+            )}
           </strong>
         </div>
         <div>
