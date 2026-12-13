@@ -68,7 +68,6 @@ export default function OrderModal({ card, side, onClose, onSubmit, submitting, 
   const modalRef = useRef(null);
   const [amountType, setAmountType] = useState(isCoin ? "count" : "weight");
   const [value, setValue] = useState("");
-  const [description, setDescription] = useState("");
   const [limits, setLimits] = useState(null);
   const [localError, setLocalError] = useState("");
   const [liveOrder, setLiveOrder] = useState(null);
@@ -335,7 +334,7 @@ export default function OrderModal({ card, side, onClose, onSubmit, submitting, 
   }
 
   function handleConfirm() {
-    onSubmit({ side, amountType, value: parseFloat(value), description });
+    onSubmit({ side, amountType, value: parseFloat(value), description: "" });
   }
 
   const shownError = localError || error;
@@ -684,17 +683,6 @@ export default function OrderModal({ card, side, onClose, onSubmit, submitting, 
                 {meta.cta}
               </button>
             </div>
-
-            <label className="field field--notes">
-              <span className="field__label"><span className="field__icon">📝</span>توضیحات</span>
-              <textarea
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-                placeholder="توضیح اختیاری برای این درخواست"
-                className="field__textarea"
-                rows={2}
-              />
-            </label>
           </form>
         )}
       </div>

@@ -144,8 +144,7 @@
   margin-bottom: 6px;
 }
 
-.field__input,
-.field__textarea {
+.field__input {
   width: 100%;
   background: var(--surface-raised);
   border: 1px solid var(--hairline);
@@ -153,17 +152,14 @@
   color: var(--text);
   padding: 12px 14px;
   font-size: 15px;
-  resize: none;
 }
 
-.field__input:focus,
-.field__textarea:focus {
+.field__input:focus {
   border-color: var(--gold-dim);
 }
 
 @media (max-width: 899px) {
-  .field__input,
-  .field__textarea {
+  .field__input {
     font-size: 16px;
   }
 }
@@ -217,16 +213,6 @@
     padding-top: 10px;
     margin-top: 12px;
     margin-bottom: 4px;
-  }
-
-  .field--notes {
-    margin-top: 8px;
-    margin-bottom: 0;
-  }
-
-  .field--notes .field__textarea {
-    min-height: 56px;
-    padding: 10px 12px;
   }
 
   .modal-confirm__row,
