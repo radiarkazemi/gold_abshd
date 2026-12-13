@@ -11,6 +11,7 @@ import {
   setExpertBotEnabled,
   setMotaferagheAyar,
   setExpertPriceGaps,
+  addShopBookIntake,
 } from "../api";
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
@@ -198,6 +199,59 @@ function MotaferagheAyarControl({ ayar, onSaved }) {
         ذخیره عیار
       </button>
       <span>وزن میز و ربات = وزن فیزیکی × این عیار ÷ ۷۵۰. ته‌حساب همان وزن را با عیار ۷۴۰ ثبت می‌کند.</span>
+    </form>
+  );
+}
+
+function ShopIntakeRow({ book, title, added, onSaved }) {
+  const [value, setValue] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  return (
+    <form
+      className="expert-intake__row"
+      onSubmit={async (event) => {
+        event.preventDefault();
+        const grams = Number(String(value).replace(/,/g, ""));
+        if (!Number.isFinite(grams) || grams <= 0) {
+          alert("وزن را به گرم وارد کنید");
+          return;
+        }
+        setBusy(true);
+        try {
+          await addShopBookIntake({ book, weightGram18: grams });
+          setValue("");
+          onSaved();
+        } catch (e) {
+          alert(e.message || "ثبت وزن ناموفق بود");
+        } finally {
+          setBusy(false);
+        }
+      }}
+    >
+      <label>
+        مانده {title}
+        <span className="expert-input-unit">
+          <input
+            type="number"
+            min="0"
+            step="0.001"
+            inputMode="decimal"
+            placeholder="۰٫۰۰۰"
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+            aria-label={`وزن ${title}`}
+            disabled={busy}
+          />
+          <span>گرم</span>
+        </span>
+      </label>
+      <button type="submit" className="expert-btn" disabled={busy}>
+        ثبت
+      </button>
+      {added > 0 && (
+        <small>افزوده امروز: {fa(added, { maximumFractionDigits: 3 })} گرم</small>
+      )}
     </form>
   );
 }
@@ -899,6 +953,29 @@ export default function AdminExpertTab({ refreshSignal }) {
             </article>
           );
         })}
+      </section>
+
+      <section className="expert-intake" aria-label="افزودن وزن فروشگاه">
+        <div>
+          <h2>وزن فروشگاه</h2>
+          <p>
+            طلایی که در مغازه از مشتری خانگی گرفته‌اید را اینجا به مانده امروز اضافه کنید.
+            وزن را به گرم عیار ۷۵۰ بنویسید. طلای ۷۳۵ را قبل از ثبت به ۷۵۰ تبدیل کنید.
+            با ثبت، همان مقدار روی مانده می‌نشیند و ربات می‌تواند آن را در اپ بفروشد.
+          </p>
+        </div>
+        <ShopIntakeRow
+          book="abshode"
+          title="آبشده"
+          added={Number(books.find((b) => b.key === "abshode")?.shop_added_weight) || 0}
+          onSaved={reload}
+        />
+        <ShopIntakeRow
+          book="motaferaghe"
+          title="متفرقه"
+          added={Number(books.find((b) => b.key === "motaferaghe")?.shop_added_weight) || 0}
+          onSaved={reload}
+        />
       </section>
 
       <div className="expert-explanation">

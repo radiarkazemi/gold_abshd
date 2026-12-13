@@ -613,6 +613,23 @@ export async function setMotaferagheAyar(ayar) {
   return res.json();
 }
 
+export async function addShopBookIntake({ book, weightGram18 }) {
+  const res = await fetch(`${API_BASE}/api/admin/expert/shop-intake`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...adminAuthHeaders() },
+    body: JSON.stringify({ book, weight_gram18: Number(weightGram18) }),
+  });
+  if (res.status === 401 || res.status === 403) {
+    clearAdminToken();
+    throw new Error("ADMIN_SESSION_EXPIRED");
+  }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || "ثبت وزن فروشگاه ناموفق بود");
+  }
+  return res.json();
+}
+
 export async function fetchExpertDesk() {
   const res = await fetch(`${API_BASE}/api/admin/expert/desk`, { headers: { ...adminAuthHeaders() } });
   if (res.status === 401 || res.status === 403) {

@@ -983,6 +983,66 @@ def test_one_positive_side_is_enough_for_the_shop_balance():
     assert not lacks_shop_balance(-3, 10)
 
 
+def test_shop_gold_on_a_book_fills_a_new_buy():
+    """Walk-in gold added to a مانده is a sell the bot can sell in the app."""
+    abshode = expert_bot.plan_tick(
+        [_row("buyer", "buy", 8, quote=110_750_000)],
+        spread=120_000,
+        remains=[
+            {
+                "id": "shop-abshode",
+                "side": "sell",
+                "kind": "abshode",
+                "weight": 10,
+                "quote": 110_630_000,
+            }
+        ],
+    )
+    assert [row["id"] for row in abshode["accept"]] == ["buyer"]
+
+    scrap = expert_bot.plan_tick(
+        [_row("home", "buy", 4, quote=110_750_000, kind="motaferaghe")],
+        spread=120_000,
+        remains=[
+            {
+                "id": "shop-scrap",
+                "side": "sell",
+                "kind": "motaferaghe",
+                "weight": 4,
+                "quote": 110_750_000,
+            }
+        ],
+    )
+    assert [row["id"] for row in scrap["accept"]] == ["home"]
+
+
+def test_shop_intake_sits_on_the_sell_side_until_a_cross_book_match():
+    from fastapi import HTTPException
+    from app.services import expert_desk
+
+    buy, sell = expert_desk.apply_shop_intake(2, 1, 0, 0, 10)
+    assert (buy, sell) == (2, 11)
+    # A Tehran sale of 6g eats the shop gold before the order sells.
+    _, covered = expert_desk.apply_shop_intake(0, 4, 0, 6, 10)
+    assert covered == 8
+    lots = [
+        SimpleNamespace(book="abshode", weight_gram18=10, consumed_weight=3),
+        SimpleNamespace(book="motaferaghe", weight_gram18=2, consumed_weight=2),
+    ]
+    assert expert_desk.shop_intake_open_weight(lots, "abshode") == 7
+    assert expert_desk.shop_intake_open_weight(lots, "motaferaghe") == 0
+    lot = SimpleNamespace(id="shop", consumed_weight=1)
+    expert_desk.consume_shop_intakes([lot], {"shop": 4})
+    assert lot.consumed_weight == 5
+    for bad_book, bad_weight in (("kartkhan", 1), ("abshode", 0), ("abshode", -2), ("motaferaghe", "no")):
+        try:
+            expert_desk.add_shop_intake(None, bad_book, bad_weight)
+        except HTTPException as exc:
+            assert exc.status_code == 400
+        else:
+            raise AssertionError((bad_book, bad_weight))
+
+
 def test_bot_accept_notifies_the_admin_orders_page():
     import asyncio
     from unittest.mock import AsyncMock, MagicMock

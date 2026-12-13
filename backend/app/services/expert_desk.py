@@ -33,6 +33,7 @@ from app.models_db import (
     TehranDealer,
     ExpertHedge,
     ExpertHedgeSideEnum,
+    ShopBookIntake,
 )
 from app.services.orders import (
     cached_user_balances,
@@ -113,6 +114,120 @@ BOOKS = (
     ("kartkhan", "نقد کارتخوان"),
     ("motaferaghe", "متفرقه"),
 )
+
+# Walk-in shop gold can be added to these two مانده cards only.
+SHOP_INTAKE_BOOKS = ("abshode", "motaferaghe")
+
+
+def shop_intake_open_weight(lots, book: str) -> float:
+    """Grams still on the book after cross-book matches."""
+    total = 0.0
+    for lot in lots:
+        if getattr(lot, "book", None) != book:
+            continue
+        left = float(getattr(lot, "weight_gram18", 0) or 0) - float(
+            getattr(lot, "consumed_weight", 0) or 0
+        )
+        if left > 0:
+            total += left
+    return total
+
+
+def consume_shop_intakes(lots, totals: dict) -> None:
+    """Move cross-book grams off the shop lot that filled them."""
+    for lot in lots:
+        extra = float(totals.get(getattr(lot, "id", None)) or 0)
+        if extra <= 1e-9:
+            continue
+        lot.consumed_weight = float(getattr(lot, "consumed_weight", 0) or 0) + extra
+
+
+def shop_intake_added_weight(lots, book: str) -> float:
+    """Grams typed in today, before a later match reduces them."""
+    return sum(
+        float(getattr(lot, "weight_gram18", 0) or 0)
+        for lot in lots
+        if getattr(lot, "book", None) == book
+    )
+
+
+def apply_shop_intake(open_buy, open_sell, free_buy, free_sell, intake) -> tuple[float, float]:
+    """Shop gold sits on the sell side. A free Tehran hedge then eats that side."""
+    buy = max(0.0, float(open_buy) - float(free_buy))
+    sell = max(0.0, float(open_sell) + float(intake) - float(free_sell))
+    return buy, sell
+
+
+def shop_intakes_today(db: Session) -> list[ShopBookIntake]:
+    start, end = _tehran_today_bounds_utc_naive()
+    return (
+        db.query(ShopBookIntake)
+        .filter(ShopBookIntake.created_at >= start, ShopBookIntake.created_at < end)
+        .order_by(ShopBookIntake.created_at.asc())
+        .all()
+    )
+
+
+def live_intake_quote(db: Session, book: str) -> float | None:
+    """Raw مثقال for a shop lot, so the bot can pair it with an app order.
+
+    آبشده uses the main card's sell. متفرقه uses that card's buy, the same
+    quote a متفرقه order locks.
+    """
+    from app.services import price_cards
+
+    if book == "motaferaghe":
+        item_id = price_cards.SPECIAL_CARD_MOTAFEREGHE_ID
+        field = "buy"
+    else:
+        item_id = price_cards._effective_main_source_id()
+        field = "sell"
+    try:
+        card = price_cards.get_card_state(db, int(item_id))
+        raw = price_cards.get_raw_item(int(item_id))
+        source_id = getattr(card, "price_source_item_id", None) if card else None
+        src_card = price_cards.get_card_state(db, int(source_id)) if source_id else None
+        effective = price_cards.resolve_effective_item(card, raw, db, source_card=src_card)
+    except Exception:
+        logger.exception("[expert] shop intake price failed for %s", book)
+        return None
+    if not effective:
+        return None
+    val = effective.get(field)
+    if val is None:
+        return None
+    return float(val)
+
+
+def add_shop_intake(db: Session, book: str, weight_gram18: float, created_by: str | None = None) -> ShopBookIntake:
+    """Add عیار ۷۵۰ grams the shop already holds onto today's مانده."""
+    if book not in SHOP_INTAKE_BOOKS:
+        raise HTTPException(status_code=400, detail="فقط مانده آبشده و متفرقه وزن فروشگاه می‌گیرد")
+    try:
+        grams = float(weight_gram18)
+    except (TypeError, ValueError):
+        raise HTTPException(status_code=400, detail="وزن نامعتبر است")
+    if grams != grams or grams <= 0 or grams > 100_000:
+        raise HTTPException(status_code=400, detail="وزن باید بیشتر از صفر و تا ۱۰۰٬۰۰۰ گرم باشد")
+    row = ShopBookIntake(
+        book=book,
+        weight_gram18=grams,
+        consumed_weight=0.0,
+        quote=live_intake_quote(db, book),
+        created_by=(created_by or "").strip() or None,
+        created_at=datetime.utcnow(),
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    try:
+        from app.services import expert_bot
+
+        if expert_bot.is_enabled(db):
+            expert_bot.run_once(db)
+    except Exception:
+        logger.exception("[expert] bot pass after shop intake failed")
+    return row
 
 
 def order_book(order) -> str:
@@ -403,6 +518,7 @@ def get_desk(db: Session) -> dict:
     pending_sell_bucket = _side_bucket(pending_sell)
 
     hedges = _visible_hedges(_hedges_today(db))
+    intakes = shop_intakes_today(db)
 
     def _book_snapshot(book_key: str, title: str) -> dict:
         buys = [o for o in accepted if order_book(o) == book_key and o.get("side") == "buy"]
@@ -423,8 +539,14 @@ def get_desk(db: Session) -> dict:
             and h.side == ExpertHedgeSideEnum.sell_to_dealer
             and not h.related_order_id
         )
-        book_open_buy = max(0.0, buy_bucket["open_weight"] - free_buy)
-        book_open_sell = max(0.0, sell_bucket["open_weight"] - free_sell)
+        manual = shop_intake_open_weight(intakes, book_key)
+        book_open_buy, book_open_sell = apply_shop_intake(
+            buy_bucket["open_weight"],
+            sell_bucket["open_weight"],
+            free_buy,
+            free_sell,
+            manual,
+        )
         book_net = book_open_sell - book_open_buy
         if abs(book_net) < 0.001:
             book_dir = "balanced"
@@ -457,6 +579,7 @@ def get_desk(db: Session) -> dict:
             "open_sell_weight": book_open_sell,
             "matched_weight": min(buy_bucket["weight"], sell_bucket["weight"]),
             "suggested_cover": cover,
+            "shop_added_weight": shop_intake_added_weight(intakes, book_key),
         }
 
     book_rows = [_book_snapshot(key, title) for key, title in BOOKS]

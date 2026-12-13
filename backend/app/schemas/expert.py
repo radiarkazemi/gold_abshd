@@ -116,6 +116,8 @@ class ExpertBookTotals(BaseModel):
     open_sell_weight: float = 0.0
     matched_weight: float = 0.0
     suggested_cover: Optional[ExpertSuggestedCover] = None
+    # Grams typed onto this مانده today from the shop counter.
+    shop_added_weight: float = 0.0
 
 
 class ExpertUncoveredPending(BaseModel):
@@ -211,6 +213,11 @@ class ExpertDeskOut(BaseModel):
 
 class ExpertMotaferagheAyarIn(BaseModel):
     ayar: float
+
+
+class ShopIntakeIn(BaseModel):
+    book: str
+    weight_gram18: float
 
 
 class ExpertDayReportOut(BaseModel):

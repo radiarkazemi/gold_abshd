@@ -19,6 +19,7 @@ from app.schemas.expert import (
     ExpertBotToggleIn,
     ExpertMotaferagheAyarIn,
     ExpertPriceGapsIn,
+    ShopIntakeIn,
 )
 from app.services import expert_desk, expert_bot
 
@@ -131,6 +132,27 @@ async def edit_dealer(
         is_active=payload.is_active,
         sort_order=payload.sort_order,
     )
+
+
+@router.post("/shop-intake")
+async def add_shop_intake(
+    payload: ShopIntakeIn,
+    db: Session = Depends(get_db),
+    admin=Depends(require_permission("expert")),
+):
+    """Add shop-counter gold (عیار ۷۵۰) onto today's آبشده or متفرقه مانده."""
+    row = expert_desk.add_shop_intake(
+        db,
+        payload.book,
+        payload.weight_gram18,
+        created_by=admin.get("username"),
+    )
+    return {
+        "id": row.id,
+        "book": row.book,
+        "weight_gram18": row.weight_gram18,
+        "quote": row.quote,
+    }
 
 
 @router.post("/hedges", response_model=ExpertHedgeOut)
