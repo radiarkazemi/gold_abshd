@@ -825,6 +825,7 @@ def test_tick_does_not_accept_after_the_countdown():
     now = datetime.utcnow()
     expired = SimpleNamespace(
         id="old",
+        user_id="old-user",
         status="pending",
         pending_deadline_at=now - timedelta(seconds=1),
         side="buy",
@@ -834,6 +835,7 @@ def test_tick_does_not_accept_after_the_countdown():
     )
     fresh = SimpleNamespace(
         id="fresh",
+        user_id="fresh-user",
         status="pending",
         pending_deadline_at=now + timedelta(seconds=30),
         side="sell",
@@ -879,12 +881,106 @@ def test_tick_does_not_accept_after_the_countdown():
         patch.object(expert_bot, "_write_state"),
         patch.object(expert_bot, "public_state", return_value={"enabled": True}),
         patch.object(expert_bot, "decide_order") as decide,
+        patch.object(
+            expert_bot,
+            "get_user_balance",
+            return_value={"gold_balance": 1.0, "cash_balance": 0.0},
+        ),
     ):
         expert_bot.drain_bot_accepts()
         expert_bot._tick(DB())
     decide.assert_called_once()
     assert decide.call_args.args[1] == "fresh"
     assert expert_bot.drain_bot_accepts() == ["fresh"]
+
+
+def test_bot_skips_an_order_with_no_positive_balance():
+    from datetime import datetime, timedelta
+
+    now = datetime.utcnow()
+
+    def pending_order(oid, user_id):
+        return SimpleNamespace(
+            id=oid,
+            user_id=user_id,
+            status="pending",
+            pending_deadline_at=now + timedelta(seconds=60),
+            side="buy",
+            goldbridge_item_id="g",
+            user=SimpleNamespace(full_name="a", user_code="1"),
+            mesghal17_raw_price_at_submit=100,
+        )
+
+    funded = pending_order("funded", "has-money")
+    empty = pending_order("empty", "owes-both")
+
+    class Query:
+        def options(self, *_args, **_kwargs):
+            return self
+
+        def filter(self, *_args, **_kwargs):
+            return self
+
+        def all(self):
+            return [funded, empty]
+
+    class DB:
+        def query(self, *_args, **_kwargs):
+            return Query()
+
+    seen = {}
+
+    def plan(rows, **_kwargs):
+        seen["ids"] = [row["id"] for row in rows]
+        return {
+            "accept": list(rows),
+            "held": [],
+            "waiting": [],
+            "covers": [],
+            "skipped_reason": None,
+            "from_tehran": False,
+        }
+
+    def balance(_db, user_id):
+        if user_id == "owes-both":
+            return {"gold_balance": -2.0, "cash_balance": -5000.0}
+        return {"gold_balance": 0.0, "cash_balance": 250000.0}
+
+    with (
+        patch.object(expert_bot.expert_desk, "_pending_orders", return_value=[funded, empty]),
+        patch.object(expert_bot, "_is_gold", return_value=True),
+        patch.object(expert_bot, "_live_raw_price", return_value=100),
+        patch.object(expert_bot, "_order_kind", return_value="abshode"),
+        patch.object(expert_bot, "_desk_weight", return_value=1.0),
+        patch.object(expert_bot, "_desk_spread", return_value=0),
+        patch.object(expert_bot, "_open_remains", return_value={}),
+        patch("app.services.expert_price_gap.get_gaps", return_value={}),
+        patch.object(expert_bot, "plan_tick", side_effect=plan),
+        patch.object(expert_bot, "_book_open", return_value=(0, 0, 0, 0)),
+        patch.object(expert_bot, "_read_state", return_value={}),
+        patch.object(expert_bot, "_write_state"),
+        patch.object(expert_bot, "public_state", return_value={"enabled": True}),
+        patch.object(expert_bot, "get_user_balance", side_effect=balance),
+        patch.object(expert_bot, "decide_order") as decide,
+    ):
+        expert_bot.drain_bot_accepts()
+        expert_bot._tick(DB())
+    assert seen["ids"] == ["funded"]
+    decide.assert_called_once()
+    assert decide.call_args.args[1] == "funded"
+    assert expert_bot.drain_bot_accepts() == ["funded"]
+
+
+def test_one_positive_side_is_enough_for_the_shop_balance():
+    from app.services.orders import lacks_shop_balance
+
+    assert lacks_shop_balance(0, 0)
+    assert lacks_shop_balance(-1, -20)
+    assert lacks_shop_balance(0, -5)
+    assert lacks_shop_balance(-0.4, 0)
+    assert lacks_shop_balance(None, None)
+    assert not lacks_shop_balance(0.2, -1000)
+    assert not lacks_shop_balance(-3, 10)
 
 
 def test_bot_accept_notifies_the_admin_orders_page():

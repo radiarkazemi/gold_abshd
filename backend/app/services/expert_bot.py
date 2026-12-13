@@ -23,7 +23,14 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.models_db import AppSetting, ExpertHedgeSideEnum, Order
 from app.services import expert_desk, price_cards
-from app.services.orders import decide_order, is_active_pending, weight_equivalent
+from app.services.orders import (
+    cached_user_balances,
+    decide_order,
+    get_user_balance,
+    is_active_pending,
+    lacks_shop_balance,
+    weight_equivalent,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -555,46 +562,51 @@ def _tick(db: Session) -> dict:
 
     rows = []
     briefs = {}
-    for order in gold:
-        live = _live_raw_price(db, order)
-        kind = _order_kind(order)
-        weight = _desk_weight(db, order)
-        raw = order.mesghal17_raw_price_at_submit
-        row = {
-            "id": order.id,
-            "side": order.side.value if hasattr(order.side, "value") else order.side,
-            "kind": kind,
-            "weight": weight,
-            "price_status": "unknown" if raw is None else "ok",
-            "quote": None if raw is None else round(float(raw)),
-            "live_price": live,
-            "submitted_price": raw,
-        }
-        rows.append(row)
-        briefs[order.id] = _brief(order, row)
+    with cached_user_balances():
+        for order in gold:
+            if not _bot_may_accept(db, order):
+                continue
+            live = _live_raw_price(db, order)
+            kind = _order_kind(order)
+            weight = _desk_weight(db, order)
+            raw = order.mesghal17_raw_price_at_submit
+            row = {
+                "id": order.id,
+                "side": order.side.value if hasattr(order.side, "value") else order.side,
+                "kind": kind,
+                "weight": weight,
+                "price_status": "unknown" if raw is None else "ok",
+                "quote": None if raw is None else round(float(raw)),
+                "live_price": live,
+                "submitted_price": raw,
+            }
+            rows.append(row)
+            briefs[order.id] = _brief(order, row)
 
-    spread = _desk_spread(db, gold)
-    from app.services.expert_price_gap import get_gaps
+        spread = _desk_spread(db, gold)
+        from app.services.expert_price_gap import get_gaps
 
-    plan = plan_tick(rows, spread=spread, remains=_open_remains(db), gaps=get_gaps(db))
-    accepted_briefs = []
-    errors = []
-    accepted_now: set = set()
-    for row in plan["accept"]:
-        current = by_id.get(row["id"])
-        if current is None or not is_active_pending(current):
-            continue
-        try:
-            decide_order(db, row["id"], "accepted")
-            accepted_briefs.append(briefs[row["id"]])
-            accepted_now.add(row["id"])
-            note_bot_accept(row["id"])
-        except HTTPException as exc:
-            errors.append(f"{row['id']}: {exc.detail}")
-        except Exception as exc:
-            db.rollback()
-            logger.exception("[expert-bot] accept failed for %s", row["id"])
-            errors.append(f"{row['id']}: {exc}")
+        plan = plan_tick(rows, spread=spread, remains=_open_remains(db), gaps=get_gaps(db))
+        accepted_briefs = []
+        errors = []
+        accepted_now: set = set()
+        for row in plan["accept"]:
+            current = by_id.get(row["id"])
+            if current is None or not is_active_pending(current):
+                continue
+            if not _bot_may_accept(db, current):
+                continue
+            try:
+                decide_order(db, row["id"], "accepted")
+                accepted_briefs.append(briefs[row["id"]])
+                accepted_now.add(row["id"])
+                note_bot_accept(row["id"])
+            except HTTPException as exc:
+                errors.append(f"{row['id']}: {exc.detail}")
+            except Exception as exc:
+                db.rollback()
+                logger.exception("[expert-bot] accept failed for %s", row["id"])
+                errors.append(f"{row['id']}: {exc}")
     _apply_covers(db, plan.get("covers") or [], accepted_now)
 
     held_ids = {r["id"] for r in plan["held"]}
@@ -654,6 +666,18 @@ def _tick(db: Session) -> dict:
         _push_history(state, message)
     _write_state(db, state)
     return public_state(db)
+
+
+def _bot_may_accept(db: Session, order: Order) -> bool:
+    """The bot leaves an order that has no positive money and no positive gold.
+
+    A human can still accept it. One side above zero is enough.
+    """
+    user_id = getattr(order, "user_id", None)
+    if not user_id:
+        return False
+    balance = get_user_balance(db, user_id)
+    return not lacks_shop_balance(balance.get("gold_balance"), balance.get("cash_balance"))
 
 
 def _order_kind(order: Order) -> str:

@@ -350,6 +350,22 @@ def create_phone_order(
     return decide_order(db, order.id, "accepted")
 
 
+def lacks_shop_balance(gold, cash) -> bool:
+    """Neither money nor gold weight is above zero.
+
+    One positive side is enough for the bot. Zero and negative on both
+    sides means the account has nothing with the shop.
+    """
+
+    def positive(value) -> bool:
+        try:
+            return float(value) > 1e-6
+        except (TypeError, ValueError):
+            return False
+
+    return not positive(gold) and not positive(cash)
+
+
 def prefer_tahesab_balance(user, gold: float, cash: float, updated_at=None) -> dict:
     """Use Tahesab مانده when it has been pulled; otherwise the ledger sum."""
     if user is not None and getattr(user, "tahesab_balance_at", None) is not None:

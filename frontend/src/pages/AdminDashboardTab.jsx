@@ -4,6 +4,7 @@ import { fetchOrders, fetchOrderCount, decideOrder, fetchAdminUsers, fetchTradin
 import { orderGoldWeight, orderTotalMoney } from "../utils/orderCalc";
 import PendingCountdown from "../components/PendingCountdown";
 import { orderPriceChangeLabel } from "../utils/orderPriceChange";
+import { lacksShopBalance, shopBalanceTitle } from "../utils/accountBalance";
 
 const SIDE_LABEL = { buy: "خرید مشتری از ما", sell: "فروش مشتری به ما" };
 
@@ -156,6 +157,9 @@ export default function AdminDashboardTab({ onGoToOrders, refreshSignal }) {
             {SIDE_LABEL[order.side]}
           </span>
           {order.is_manual && <span className="manual-order-tag">دستی</span>}
+          {lacksShopBalance(order) && (
+            <span className="order-balance-tag" title={shopBalanceTitle(order)}>بدون مانده</span>
+          )}
           {priceMove && <span className="order-price-changed-tag">قیمت تغییر کرد</span>}
           <div className="order-card__top-meta">
             <PendingCountdown order={order} onExpire={handlePendingExpire} />
