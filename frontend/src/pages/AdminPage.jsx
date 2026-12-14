@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { formatTehranTime } from "../utils/tehranTime";
-import { fetchOrders, decideOrder, openAdminSocket, getAdminToken, clearAdminToken, fetchReceiptBlobUrlAsAdmin, getAdminIdentity, refreshAdminSession, fetchPrice, fetchAdminKycPending } from "../api";
+import { fetchOrders, fetchOrderCount, decideOrder, openAdminSocket, getAdminToken, clearAdminToken, fetchReceiptBlobUrlAsAdmin, getAdminIdentity, refreshAdminSession, fetchPrice, fetchAdminKycPending } from "../api";
 import PendingCountdown from "../components/PendingCountdown";
 import AdminUsersTab from "./AdminUsersTab";
 import AdminLoginPage from "./AdminLoginPage";
@@ -100,6 +100,7 @@ function AdminPanel({ onLogout, identity }) {
   filterRef.current = filter;
   connectedRef.current = connected;
   const reloadGen = useRef(0);
+  const pendingGen = useRef(0);
   const droppedAt = useRef(new Map());
   const dateFilteredOrders = visibleOrders.filter((o) => {
     const d = o.created_at.slice(0, 10);
@@ -111,7 +112,14 @@ function AdminPanel({ onLogout, identity }) {
   const wsRef = useRef(null);
 
   function refreshPendingCount() {
-    fetchOrders("pending").then((data) => setPendingCount(data.length)).catch(() => {});
+    // A slower reply must not put the badge back after the queue is empty.
+    const gen = ++pendingGen.current;
+    fetchOrderCount("pending")
+      .then((count) => {
+        if (gen !== pendingGen.current) return;
+        setPendingCount(count);
+      })
+      .catch(() => {});
   }
 
   function refreshKycPendingCount() {
@@ -158,6 +166,12 @@ function AdminPanel({ onLogout, identity }) {
     refreshKycPendingCount();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [filter]);
+
+  useEffect(() => {
+    const id = setInterval(() => refreshPendingCount(), 4000);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     // Point "Add to Home Screen" at the admin panel, not the client app.
