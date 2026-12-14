@@ -112,15 +112,15 @@ export default function ExpertTehranLedger({
           <tr>
             <th>زمان</th>
             <th>رویداد / جریان</th>
-            <th className="expert-hedges__th--buy">
-              وزن سفارش
-              <br />
-              (فروش به مشتری)
-            </th>
             <th className="expert-hedges__th--sell">
               وزن سفارش
               <br />
               (خرید از مشتری)
+            </th>
+            <th className="expert-hedges__th--buy">
+              وزن سفارش
+              <br />
+              (فروش به مشتری)
             </th>
             <th>فی مشتری</th>
             <th>معامله تهران</th>
@@ -156,8 +156,8 @@ export default function ExpertTehranLedger({
                       </span>
                     </div>
                   </td>
-                  <td className="expert-hedges__w--buy">{o.side === "buy" ? wLabel : "—"}</td>
                   <td className="expert-hedges__w--sell">{o.side === "sell" ? wLabel : "—"}</td>
+                  <td className="expert-hedges__w--buy">{o.side === "buy" ? wLabel : "—"}</td>
                   <td>
                     {o.mesghal17_price_at_submit != null
                       ? fa(Math.round(o.mesghal17_price_at_submit))
@@ -204,8 +204,8 @@ export default function ExpertTehranLedger({
                     </div>
                   )}
                 </td>
-                <td className="expert-hedges__w--buy">{o?.side === "buy" && ow ? ow : "—"}</td>
                 <td className="expert-hedges__w--sell">{o?.side === "sell" && ow ? ow : "—"}</td>
+                <td className="expert-hedges__w--buy">{o?.side === "buy" && ow ? ow : "—"}</td>
                 <td>
                   {o?.mesghal17_price_at_submit != null
                     ? fa(Math.round(o.mesghal17_price_at_submit))
